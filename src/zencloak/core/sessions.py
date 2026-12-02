@@ -469,6 +469,7 @@ class SessionManager:
             f"--fingerprint-screen-height={profile['screen_height']}",
             f"--lang={profile['locale']}",
             "--hide-crash-restore-bubble",
+            "--test-type",
             "--start-maximized",
             f"--fingerprint-locale={profile['locale']}",
             f"--disable-features={_DISABLE_FEATURES}",
