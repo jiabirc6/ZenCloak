@@ -80,8 +80,20 @@ function applyTheme(choice) {
   markThemeCards(wanted);
 }
 
+function applyUiStyle(styleChoice) {
+  const wanted = styleChoice === "classic" ? "classic" : "glass";
+  document.documentElement.dataset.uiStyle = wanted;
+  localStorage.setItem("zencloak_ui_style", wanted);
+  for (const card of document.querySelectorAll(".style-card[data-style-choice]")) {
+    const active = card.dataset.styleChoice === wanted;
+    card.classList.toggle("selected", active);
+    card.setAttribute("aria-checked", active ? "true" : "false");
+  }
+}
+
 function initTheme() {
   applyTheme(storedTheme());
+  applyUiStyle(localStorage.getItem("zencloak_ui_style") || "glass");
   // Re-resolve when the OS flips, but only while "system" is the choice.
   const media = window.matchMedia("(prefers-color-scheme: dark)");
   const onChange = () => {
@@ -1543,6 +1555,9 @@ function bindEvents() {
   });
   document.querySelectorAll(".theme-card[data-theme-choice]").forEach((card) => {
     card.addEventListener("click", () => applyTheme(card.dataset.themeChoice));
+  });
+  document.querySelectorAll(".style-card[data-style-choice]").forEach((card) => {
+    card.addEventListener("click", () => applyUiStyle(card.dataset.styleChoice));
   });
   $("quitBtn").addEventListener("click", quitApp);
   $("recycleBackBtn").addEventListener("click", hideRecycleBin);

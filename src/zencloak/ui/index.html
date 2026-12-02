@@ -16,8 +16,10 @@
         var resolved = choice === "system" ? (dark ? "dark" : "light") : choice;
         document.documentElement.dataset.theme = resolved;
         document.documentElement.dataset.themePref = choice;
+        document.documentElement.dataset.uiStyle = localStorage.getItem("zencloak_ui_style") || "glass";
       } catch (e) {
         document.documentElement.dataset.theme = "light";
+        document.documentElement.dataset.uiStyle = "glass";
       }
     })();
   </script>
@@ -525,10 +527,10 @@
 
       <section class="detect-wrap">
         <div class="detect-bar">
-          <button class="detect-btn" data-url="https://browserscan.net/bot-detection" title="BrowserScan"><i data-lucide="scan"></i></button>
-          <button class="detect-btn" data-url="https://demo.fingerprint.com/playground" title="FingerprintJS"><i data-lucide="fingerprint"></i></button>
-          <button class="detect-btn" data-url="https://browserleaks.com/canvas" title="BrowserLeaks"><i data-lucide="paintbrush"></i></button>
-          <button class="detect-btn" data-url="https://bot.incolumitas.com" title="Incolumitas"><i data-lucide="shield"></i></button>
+          <button class="detect-btn" data-url="https://browserscan.net/bot-detection" title="BrowserScan"><i data-lucide="scan"></i><span>BrowserScan</span></button>
+          <button class="detect-btn" data-url="https://demo.fingerprint.com/playground" title="FingerprintJS"><i data-lucide="fingerprint"></i><span>FingerprintJS</span></button>
+          <button class="detect-btn" data-url="https://browserleaks.com/canvas" title="BrowserLeaks"><i data-lucide="paintbrush"></i><span>BrowserLeaks</span></button>
+          <button class="detect-btn" data-url="https://bot.incolumitas.com" title="Incolumitas"><i data-lucide="shield"></i><span>Incolumitas</span></button>
         </div>
       </section>
     </main>
@@ -621,6 +623,20 @@
             </button>
           </div>
           <p class="modal-hint">跟随系统时会随 Windows 的浅色 / 深色设置自动切换。</p>
+        </section>
+        <section class="settings-section">
+          <h3 class="settings-title">界面风格</h3>
+          <div class="theme-picker" role="radiogroup" aria-label="界面风格">
+            <button class="style-card" type="button" data-style-choice="glass" role="radio" aria-checked="true">
+              <i data-lucide="sparkles"></i>
+              <span>液态玻璃（苹果风）</span>
+            </button>
+            <button class="style-card" type="button" data-style-choice="classic" role="radio" aria-checked="false">
+              <i data-lucide="layout"></i>
+              <span>经典极简</span>
+            </button>
+          </div>
+          <p class="modal-hint">液态玻璃采用半透明磨砂、顶部高光与 iOS 分段控件风格。</p>
         </section>
       </div>
     </div>

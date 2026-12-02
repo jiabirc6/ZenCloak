@@ -277,6 +277,16 @@ class SessionManager:
                 name=f"maximize-{profile['id']}",
                 daemon=True,
             ).start()
+            if hasattr(context, "on"):
+                context.on(
+                    "page",
+                    lambda _page: threading.Thread(
+                        target=self._window_fixup,
+                        args=(profile["seed"],),
+                        name=f"maximize-page-{profile['id']}",
+                        daemon=True,
+                    ).start(),
+                )
             cdp = None
             while not session["stop_event"].is_set():
                 if not context.browser.is_connected():

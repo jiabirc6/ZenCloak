@@ -1286,7 +1286,8 @@ textarea {
   gap: 10px;
 }
 
-.theme-card {
+.theme-card,
+.style-card {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1303,25 +1304,29 @@ textarea {
   transition: background 0.12s ease, border-color 0.12s ease;
 }
 
-.theme-card svg {
+.theme-card svg,
+.style-card svg {
   width: 18px;
   height: 18px;
 }
 
-.theme-card:hover {
+.theme-card:hover,
+.style-card:hover {
   background: var(--surface-hover);
 }
 
 /* The chosen card reads as pressed: a soft accent wash and an accent frame,
    matching the reference's selected-state treatment. */
-.theme-card.selected {
+.theme-card.selected,
+.style-card.selected {
   background: var(--accent-soft);
   border-color: var(--accent);
   color: var(--accent-strong);
   font-weight: 600;
 }
 
-.theme-card:focus-visible {
+.theme-card:focus-visible,
+.style-card:focus-visible {
   outline: none;
   box-shadow: 0 0 0 3px var(--accent-ring);
 }
@@ -1618,4 +1623,293 @@ textarea {
   background: var(--field);
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   font-size: 11px;
+}
+
+
+/* ===== Apple Liquid Glass Theme ([data-ui-style="glass"]) ===== */
+[data-ui-style="glass"] {
+  --lg-blur: blur(26px) saturate(185%);
+  --lg-surface: rgba(255, 255, 255, 0.62);
+  --lg-surface-strong: rgba(255, 255, 255, 0.78);
+  --lg-sidebar: rgba(255, 255, 255, 0.48);
+  --lg-border: rgba(255, 255, 255, 0.68);
+  --lg-border-outer: rgba(15, 23, 42, 0.08);
+  --lg-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --lg-shadow: 0 14px 36px -14px rgba(15, 23, 42, 0.14), 0 2px 8px -2px rgba(15, 23, 42, 0.06);
+  --lg-pill-bg: rgba(15, 23, 42, 0.055);
+  --lg-field: rgba(255, 255, 255, 0.66);
+}
+
+[data-ui-style="glass"][data-theme="dark"] {
+  --lg-surface: rgba(28, 34, 42, 0.64);
+  --lg-surface-strong: rgba(36, 43, 52, 0.8);
+  --lg-sidebar: rgba(20, 25, 32, 0.56);
+  --lg-border: rgba(255, 255, 255, 0.14);
+  --lg-border-outer: rgba(255, 255, 255, 0.08);
+  --lg-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --lg-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.5), 0 2px 10px -2px rgba(0, 0, 0, 0.3);
+  --lg-pill-bg: rgba(255, 255, 255, 0.08);
+  --lg-field: rgba(255, 255, 255, 0.07);
+}
+
+/* 底层流体光影画布，让毛玻璃真正透出层次感 */
+[data-ui-style="glass"] body {
+  background-color: #eef4f7;
+  background-image:
+    radial-gradient(circle at 12% 14%, rgba(20, 184, 166, 0.24) 0%, transparent 42%),
+    radial-gradient(circle at 86% 18%, rgba(56, 189, 248, 0.24) 0%, transparent 44%),
+    radial-gradient(circle at 74% 88%, rgba(168, 85, 247, 0.16) 0%, transparent 46%),
+    radial-gradient(circle at 22% 84%, rgba(251, 191, 36, 0.14) 0%, transparent 40%),
+    linear-gradient(145deg, #eef4f7 0%, #f5f7fa 50%, #edf2f6 100%);
+  background-attachment: fixed;
+}
+
+[data-ui-style="glass"][data-theme="dark"] body {
+  background-color: #0b1016;
+  background-image:
+    radial-gradient(circle at 14% 16%, rgba(19, 130, 113, 0.34) 0%, transparent 44%),
+    radial-gradient(circle at 86% 20%, rgba(37, 99, 235, 0.26) 0%, transparent 46%),
+    radial-gradient(circle at 76% 86%, rgba(139, 92, 246, 0.2) 0%, transparent 46%),
+    linear-gradient(145deg, #0b1016 0%, #10161e 52%, #0c1218 100%);
+  background-attachment: fixed;
+}
+
+[data-ui-style="glass"] .app {
+  background: transparent;
+}
+
+/* 左侧磨砂玻璃侧栏 */
+[data-ui-style="glass"] .sidebar {
+  background: var(--lg-sidebar);
+  backdrop-filter: var(--lg-blur);
+  -webkit-backdrop-filter: var(--lg-blur);
+  border-right: 1px solid var(--lg-border-outer);
+  box-shadow: var(--lg-highlight);
+}
+
+[data-ui-style="glass"] .sidebar-search {
+  background: var(--lg-field);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--lg-border);
+  border-radius: 999px;
+  box-shadow: var(--lg-highlight);
+}
+
+[data-ui-style="glass"] .profile-item {
+  border-radius: 14px;
+  border: 1px solid transparent;
+  transition: background 0.18s ease, transform 0.15s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+[data-ui-style="glass"] .profile-item:hover {
+  background: var(--lg-surface);
+  border-color: var(--lg-border);
+}
+
+[data-ui-style="glass"] .profile-item.active {
+  background: var(--lg-surface-strong);
+  backdrop-filter: blur(18px);
+  border-color: var(--lg-border);
+  box-shadow: var(--lg-highlight), 0 6px 18px -8px rgba(15, 23, 42, 0.18);
+}
+
+/* 主工作区悬浮玻璃卡片 */
+[data-ui-style="glass"] .main {
+  background: transparent;
+}
+
+[data-ui-style="glass"] .toolbar {
+  background: var(--lg-surface);
+  backdrop-filter: var(--lg-blur);
+  -webkit-backdrop-filter: var(--lg-blur);
+  border: 1px solid var(--lg-border);
+  border-radius: 20px;
+  padding: 14px 20px;
+  margin-bottom: 14px;
+  box-shadow: var(--lg-highlight), var(--lg-shadow);
+}
+
+[data-ui-style="glass"] .main > section,
+[data-ui-style="glass"] .card {
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+[data-ui-style="glass"] .detect-wrap {
+  flex-shrink: 0;
+  background: var(--lg-surface);
+  backdrop-filter: var(--lg-blur);
+  -webkit-backdrop-filter: var(--lg-blur);
+  border: 1px solid var(--lg-border);
+  border-radius: 18px;
+  padding: 10px 16px;
+  box-shadow: var(--lg-highlight), var(--lg-shadow);
+}
+
+[data-ui-style="glass"] .detect-bar {
+  width: 100%;
+  margin-left: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+[data-ui-style="glass"] .detect-btn {
+  width: 100%;
+  height: 36px;
+  gap: 8px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink);
+  background: var(--lg-pill-bg);
+}
+
+[data-ui-style="glass"] .detect-btn:hover {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+[data-ui-style="glass"] .detect-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+[data-ui-style="glass"] .card,
+[data-ui-style="glass"] .url-opener,
+[data-ui-style="glass"] .modal,
+[data-ui-style="glass"] .dropdown-menu {
+  background: var(--lg-surface);
+  backdrop-filter: var(--lg-blur);
+  -webkit-backdrop-filter: var(--lg-blur);
+  border: 1px solid var(--lg-border);
+  border-radius: 20px;
+  box-shadow: var(--lg-highlight), var(--lg-shadow);
+}
+
+[data-ui-style="glass"] .url-opener {
+  display: none;
+}
+
+/* iOS 分段控制器 (Segmented Control) */
+[data-ui-style="glass"] .tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 16px;
+  background: var(--lg-pill-bg);
+  backdrop-filter: blur(16px);
+  border-radius: 999px;
+  border: 1px solid var(--lg-border-outer);
+  border-bottom: 1px solid var(--lg-border-outer);
+}
+
+[data-ui-style="glass"] .tab {
+  border: none;
+  border-radius: 999px;
+  padding: 7px 18px;
+  font-weight: 500;
+  transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+
+[data-ui-style="glass"] .tab.active {
+  background: var(--lg-surface-strong);
+  color: var(--ink);
+  box-shadow: var(--lg-highlight), 0 3px 10px -3px rgba(15, 23, 42, 0.16);
+}
+
+/* 苹果风按钮与弹簧按压微动效 */
+[data-ui-style="glass"] .btn:not(.primary):not(.dark) {
+  border-radius: 12px;
+  background: var(--lg-surface-strong);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--lg-border);
+  box-shadow: var(--lg-highlight), 0 2px 6px -2px rgba(15, 23, 42, 0.08);
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background 0.16s ease, box-shadow 0.16s ease;
+}
+
+[data-ui-style="glass"] .toolbar .btn,
+[data-ui-style="glass"] .sidebar > .btn.primary,
+[data-ui-style="glass"] .url-opener .btn {
+  border-radius: 999px;
+}
+
+[data-ui-style="glass"] .btn:active:not(:disabled) {
+  transform: scale(0.965);
+}
+
+[data-ui-style="glass"] .btn.primary {
+  background-color: #138271;
+  background-image: linear-gradient(180deg, rgba(20, 158, 138, 0.92), rgba(15, 118, 102, 0.96));
+  border-color: rgba(255, 255, 255, 0.32);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 8px 18px -6px rgba(19, 130, 113, 0.45);
+}
+
+[data-ui-style="glass"][data-theme="dark"] .btn.primary {
+  background-color: #0f6a5c;
+  background-image: linear-gradient(180deg, rgba(22, 163, 142, 0.88), rgba(13, 110, 95, 0.95));
+  color: #f0fdf9;
+}
+
+[data-ui-style="glass"] .btn.primary:hover:not(:disabled) {
+  background-color: #159480;
+  background-image: linear-gradient(180deg, rgba(22, 172, 150, 0.96), rgba(17, 130, 112, 1));
+}
+
+/* 玻璃输入框 */
+[data-ui-style="glass"] input:not([type="checkbox"]):not([type="file"]):not([type="search"]),
+[data-ui-style="glass"] select,
+[data-ui-style="glass"] textarea {
+  background: var(--lg-field);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--lg-border-outer);
+  border-radius: 12px;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+[data-ui-style="glass"] input:not([type="checkbox"]):focus,
+[data-ui-style="glass"] select:focus,
+[data-ui-style="glass"] textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+/* iOS 胶囊开关 (Toggle Switch) */
+[data-ui-style="glass"] .toggle input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 40px;
+  height: 24px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--lg-pill-bg);
+  border: 1px solid var(--lg-border-outer);
+  cursor: pointer;
+  transition: background 0.22s ease, border-color 0.22s ease;
+  box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.12);
+}
+
+[data-ui-style="glass"] .toggle input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 2px 5px rgba(15, 23, 42, 0.24);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-ui-style="glass"] .toggle input[type="checkbox"]:checked {
+  background: var(--accent);
+  border-color: transparent;
+}
+
+[data-ui-style="glass"] .toggle input[type="checkbox"]:checked::after {
+  transform: translateX(16px);
 }

@@ -250,9 +250,27 @@ def main(argv: list[str] | None = None) -> None:
                 width=1280,
                 height=860,
                 min_size=(980, 640),
-                background_color="#edece6",
+                background_color="#eef4f7",
                 js_api=ApiBridge(api_token),
             )
+
+            def _tint_titlebar() -> None:
+                if sys.platform != "win32":
+                    return
+                try:
+                    import ctypes
+
+                    hwnd = ctypes.windll.user32.FindWindowW(None, "ZenCloak")
+                    if hwnd:
+                        # COLORREF is 0x00BBGGRR; #eaf4f6 -> 0x00f6f4ea
+                        color = ctypes.c_int(0x00F6F4EA)
+                        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                            hwnd, 35, ctypes.byref(color), ctypes.sizeof(color)
+                        )
+                except Exception:
+                    pass
+
+            window.events.shown += _tint_titlebar
 
             def _show_main_window() -> None:
                 try:
