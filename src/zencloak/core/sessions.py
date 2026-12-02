@@ -178,14 +178,16 @@ class SessionManager:
         index: int | None = None,
         max_chars: int | None = None,
         path: str | None = None,
+        steps: list[dict[str, Any]] | None = None,
+        return_snapshot: bool = True,
         timeout: float = 30.0,
     ) -> dict:
-        """Run a page operation (list/read/screenshot) in the session thread.
+        """Run a page operation (list/read/screenshot/snapshot/act) in the session thread.
 
         Same threading constraint as run_probe: the session loop owns the
         Playwright context, so operations go through the work queue.
         """
-        if op not in {"list", "read", "screenshot"}:
+        if op not in {"list", "read", "screenshot", "snapshot", "act"}:
             raise SessionError(f"未知页面操作: {op}")
         with self._lock:
             session = self._sessions.get(profile_id)
@@ -197,6 +199,8 @@ class SessionManager:
                 "index": index,
                 "max_chars": max_chars,
                 "path": path,
+                "steps": steps,
+                "return_snapshot": return_snapshot,
                 "event": threading.Event(),
                 "result": None,
             }
@@ -651,6 +655,21 @@ class SessionManager:
                     "title": page.title(),
                     "text": text[:limit],
                 }
+            if op == "snapshot":
+                snap = page.locator("body").aria_snapshot()
+                limit = item["max_chars"] or 12000
+                return {
+                    "url": page.url,
+                    "title": page.title(),
+                    "snapshot": snap[:limit],
+                }
+            if op == "act":
+                return self._run_page_steps(
+                    page,
+                    item.get("steps") or [],
+                    return_snapshot=bool(item.get("return_snapshot", True)),
+                    max_chars=item["max_chars"] or 12000,
+                )
             # op == "screenshot"
             if not item["path"]:
                 raise SessionError("缺少截图保存路径")
@@ -658,6 +677,72 @@ class SessionManager:
             return {"path": item["path"]}
         except Exception as exc:  # noqa: BLE001 - surfaced to run_page_op caller
             return exc
+
+    @staticmethod
+    def _run_page_steps(
+        page: Any,
+        steps: list[dict[str, Any]],
+        return_snapshot: bool = True,
+        max_chars: int = 12000,
+    ) -> dict[str, Any]:
+        """Execute a sequence of page actions in a single round-trip."""
+        if not steps:
+            raise SessionError("steps 不能为空")
+        snapshot_text: str | None = None
+        for step in steps:
+            if not isinstance(step, dict):
+                raise SessionError("每个步骤必须是对象")
+            action = str(step.get("action") or "").strip().lower()
+            if action == "goto":
+                url = str(step.get("url") or "").strip()
+                parsed = urlsplit(url)
+                if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+                    raise SessionError("仅支持 http/https URL")
+                page.goto(url, wait_until="domcontentloaded", timeout=15000)
+            elif action == "click":
+                selector = str(step.get("selector") or "").strip()
+                if not selector:
+                    raise SessionError("click 缺少 selector")
+                page.locator(selector).first.click(timeout=10000)
+            elif action == "fill":
+                selector = str(step.get("selector") or "").strip()
+                if not selector:
+                    raise SessionError("fill 缺少 selector")
+                value = "" if step.get("value") is None else str(step.get("value"))
+                page.locator(selector).first.fill(value, timeout=10000)
+            elif action == "press":
+                key = str(step.get("key") or "").strip()
+                if not key:
+                    raise SessionError("press 缺少 key")
+                selector = str(step.get("selector") or "").strip()
+                if selector:
+                    page.locator(selector).first.press(key, timeout=10000)
+                else:
+                    page.keyboard.press(key)
+            elif action == "wait":
+                selector = str(step.get("selector") or "").strip()
+                ms = int(step.get("ms") or 0)
+                if selector:
+                    timeout_ms = min(ms if ms > 0 else 10000, 30000)
+                    page.locator(selector).first.wait_for(
+                        state="visible", timeout=timeout_ms
+                    )
+                else:
+                    page.wait_for_timeout(min(max(ms, 100), 10000))
+            elif action == "snapshot":
+                snapshot_text = page.locator("body").aria_snapshot()[:max_chars]
+            else:
+                raise SessionError(f"未知页面动作: {action}")
+        if return_snapshot and snapshot_text is None:
+            snapshot_text = page.locator("body").aria_snapshot()[:max_chars]
+        result: dict[str, Any] = {
+            "url": page.url,
+            "title": page.title(),
+            "completed": len(steps),
+        }
+        if snapshot_text is not None:
+            result["snapshot"] = snapshot_text
+        return result
 
     def _extension_dir(self, profile: dict) -> str:
         cleanup_stale_newtab_extensions(

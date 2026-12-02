@@ -134,6 +134,35 @@ def screenshot_page(profile_id: str, index: int) -> str:
     )
 
 
+def snapshot_page(profile_id: str, index: int, max_chars: int = 12000) -> str:
+    """获取指定标签页的结构化 ARIA 快照，便于定位按钮、输入框等可交互元素。"""
+    return _json_text(
+        _request(
+            "GET",
+            f"/api/sessions/{profile_id}/pages/{index}/snapshot",
+            params={"max_chars": max_chars},
+            timeout=90.0,
+        )
+    )
+
+
+def act_page(
+    profile_id: str,
+    index: int,
+    steps: list[dict],
+    return_snapshot: bool = True,
+) -> str:
+    """在指定标签页一次性顺序执行多个交互步骤（goto/click/fill/press/wait/snapshot）。"""
+    return _json_text(
+        _request(
+            "POST",
+            f"/api/sessions/{profile_id}/pages/{index}/act",
+            payload={"steps": steps, "return_snapshot": return_snapshot},
+            timeout=90.0,
+        )
+    )
+
+
 def fingerprint_health_check(profile_id: str) -> str:
     """对运行中的档案做指纹体检，返回 pass/warn/fail 检查项列表。"""
     return _json_text(
@@ -159,6 +188,8 @@ for _tool in (
     list_pages,
     read_page,
     screenshot_page,
+    snapshot_page,
+    act_page,
     fingerprint_health_check,
     check_consistency,
 ):

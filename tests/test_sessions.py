@@ -41,6 +41,46 @@ class FakePage:
 
     def screenshot(self, path=None, **_):
         self.screenshots.append(path)
+        if path:
+            Path(path).write_bytes(b"png")
+
+    def wait_for_timeout(self, ms):
+        self.waited = getattr(self, "waited", []) + [ms]
+
+    @property
+    def keyboard(self):
+        page = self
+
+        class _Keyboard:
+            def press(self, key):
+                page.actions = getattr(page, "actions", []) + [("key", key)]
+
+        return _Keyboard()
+
+    def locator(self, selector):
+        page = self
+
+        class _Locator:
+            @property
+            def first(self):
+                return self
+
+            def aria_snapshot(self):
+                return getattr(page, "aria_snapshot_text", "- document:\n  - button \"登录\"")
+
+            def click(self, **_):
+                page.actions = getattr(page, "actions", []) + [("click", selector)]
+
+            def fill(self, value, **_):
+                page.actions = getattr(page, "actions", []) + [("fill", selector, value)]
+
+            def press(self, key, **_):
+                page.actions = getattr(page, "actions", []) + [("press", selector, key)]
+
+            def wait_for(self, **_):
+                page.actions = getattr(page, "actions", []) + [("wait", selector)]
+
+        return _Locator()
         Path(path).write_bytes(b"png")
 
     def close(self):
@@ -550,6 +590,38 @@ def test_run_page_op_list_read_screenshot(tmp_path):
     result = manager.run_page_op("aaaaaaaaaaaa", "screenshot", index=0, path=str(shot_path))
     assert result["path"] == str(shot_path)
     assert shot_path.read_bytes() == b"png"
+
+
+def test_run_page_op_snapshot_and_act(tmp_path):
+    manager, contexts = _manager(tmp_path)
+    manager.launch(_profile())
+    _wait_status(manager, "aaaaaaaaaaaa", "running")
+
+    snap = manager.run_page_op("aaaaaaaaaaaa", "snapshot", index=0)
+    assert "button" in snap["snapshot"]
+
+    acted = manager.run_page_op(
+        "aaaaaaaaaaaa",
+        "act",
+        index=0,
+        steps=[
+            {"action": "goto", "url": "https://example.com"},
+            {"action": "fill", "selector": "#email", "value": "a@b.com"},
+            {"action": "click", "selector": "button"},
+            {"action": "wait", "ms": 200},
+        ],
+    )
+    assert acted["url"] == "https://example.com"
+    assert acted["completed"] == 4
+    assert "button" in acted["snapshot"]
+    page = contexts[0][1].pages[0]
+    assert page.actions == [("fill", "#email", "a@b.com"), ("click", "button")]
+    assert page.waited == [200]
+
+    with pytest.raises(SessionError, match="未知页面动作"):
+        manager.run_page_op(
+            "aaaaaaaaaaaa", "act", index=0, steps=[{"action": "invalid"}]
+        )
 
 
 def test_run_page_op_rejects_unknown_op_and_bad_index(tmp_path):

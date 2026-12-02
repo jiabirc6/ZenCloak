@@ -88,6 +88,25 @@ def write_runtime_info(data_dir: Path, url: str, api_token: str) -> Path:
     return info_path
 
 
+def _wake_running_instance(data_dir: Path) -> bool:
+    """Ask the already-running ZenCloak instance to show its window."""
+    info_path = data_dir / "runtime" / "api.json"
+    if not info_path.exists():
+        return False
+    try:
+        import httpx
+
+        data = json.loads(info_path.read_text(encoding="utf-8"))
+        resp = httpx.post(
+            f"{data['base_url']}/api/window/show",
+            headers={"Authorization": f"Bearer {data['token']}"},
+            timeout=2.0,
+        )
+        return resp.status_code == 200
+    except Exception:
+        return False
+
+
 def _show_already_running() -> None:
     try:
         ctypes.windll.user32.MessageBoxW(
@@ -117,6 +136,10 @@ def _build_tray(window, sessions, server, proxy_manager=None):
 
     def _show_window() -> None:
         try:
+            window.restore()
+        except Exception:
+            pass
+        try:
             window.show()
         except Exception:
             pass
@@ -127,7 +150,7 @@ def _build_tray(window, sessions, server, proxy_manager=None):
     except Exception:
         image = Image.new("RGB", (64, 64), "#0f766e")
     menu = pystray.Menu(
-        pystray.MenuItem("显示 ZenCloak", lambda: _show_window()),
+        pystray.MenuItem("显示 ZenCloak", lambda: _show_window(), default=True),
         pystray.MenuItem("退出 ZenCloak", lambda: _quit()),
     )
     return pystray.Icon("zencloak", image, "ZenCloak", menu)
@@ -177,6 +200,8 @@ def main(argv: list[str] | None = None) -> None:
 
     instance_lock = InstanceLock(args.data_dir / "zencloak.lock")
     if not instance_lock.acquire():
+        if _wake_running_instance(args.data_dir):
+            raise SystemExit(0)
         _show_already_running()
         raise SystemExit("ZenCloak 已在运行")
 
@@ -228,6 +253,18 @@ def main(argv: list[str] | None = None) -> None:
                 background_color="#edece6",
                 js_api=ApiBridge(api_token),
             )
+
+            def _show_main_window() -> None:
+                try:
+                    window.restore()
+                except Exception:
+                    pass
+                try:
+                    window.show()
+                except Exception:
+                    pass
+
+            app.state.show_window = _show_main_window
 
             tray = _build_tray(window, sessions, server, proxy_manager)
             if tray is not None:

@@ -59,6 +59,7 @@ def create_app(
     app.state.store = store
     app.state.sessions = sessions
     app.state.proxy_manager = proxy_manager
+    app.state.show_window = None
 
     def proxy_root() -> Path:
         return store.data_dir / "proxy"
@@ -866,6 +867,31 @@ def create_app(
             profile_id, op="read", index=index, max_chars=max_chars
         )
 
+    @app.get("/api/sessions/{profile_id}/pages/{index}/snapshot")
+    def session_page_snapshot(
+        profile_id: str, index: int, max_chars: int = 12000
+    ) -> dict:
+        return _page_op_or_409(
+            profile_id, op="snapshot", index=index, max_chars=max_chars
+        )
+
+    @app.post("/api/sessions/{profile_id}/pages/{index}/act")
+    def session_page_act(
+        profile_id: str, index: int, payload: dict[str, Any]
+    ) -> dict:
+        steps = payload.get("steps")
+        if not isinstance(steps, list) or not steps:
+            raise HTTPException(status_code=400, detail="steps 必须是非空数组")
+        return _page_op_or_409(
+            profile_id,
+            op="act",
+            index=index,
+            steps=steps,
+            return_snapshot=bool(payload.get("return_snapshot", True)),
+            max_chars=int(payload.get("max_chars") or 12000),
+            timeout=60.0,
+        )
+
     @app.post("/api/sessions/{profile_id}/pages/{index}/screenshot")
     def session_page_screenshot(profile_id: str, index: int) -> dict:
         # Validate the ID (and confirm the profile exists) before touching the
@@ -881,6 +907,14 @@ def create_app(
         return _page_op_or_409(
             profile_id, op="screenshot", index=index, path=str(path)
         )
+
+    @app.post("/api/window/show")
+    def show_window() -> dict:
+        """Bring the hidden/minimized desktop window back to the foreground."""
+        cb = getattr(app.state, "show_window", None)
+        if cb is not None:
+            cb()
+        return {"ok": True}
 
     @app.post("/api/shutdown")
     def shutdown() -> dict:

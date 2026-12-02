@@ -84,6 +84,8 @@ def test_tools_are_registered_on_mcp_server():
         "list_pages",
         "read_page",
         "screenshot_page",
+        "snapshot_page",
+        "act_page",
         "fingerprint_health_check",
         "check_consistency",
     } <= registered

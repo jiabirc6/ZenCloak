@@ -71,13 +71,17 @@ class FakeSessions:
             raise SessionError("档案未运行")
         self.opened.append((profile_id, url))
         return self.status(profile_id)
-    def run_page_op(self, profile_id, op, index=None, max_chars=None, path=None, timeout=30.0):
+    def run_page_op(self, profile_id, op, index=None, max_chars=None, path=None, timeout=30.0, **kwargs):
         if self.sessions.get(profile_id, {}).get("status") != "running":
             raise SessionError("档案未运行")
         if op == "list":
             return [{"index": 0, "url": "https://example.com", "title": "Example"}]
         if op == "read":
             return {"url": "https://example.com", "title": "Example", "text": "正文" * 10}
+        if op == "snapshot":
+            return {"url": "https://example.com", "title": "Example", "snapshot": "- button \"提交\""}
+        if op == "act":
+            return {"url": "https://example.com", "title": "Example", "completed": len(kwargs.get("steps") or [])}
         if op == "screenshot":
             Path(path).write_bytes(b"png")
             return {"path": path}
@@ -558,6 +562,23 @@ def test_session_pages_list_content_screenshot(client):
     response = api_client.post(f"/api/sessions/{created['id']}/pages/0/screenshot")
     assert response.status_code == 200
     assert Path(response.json()["path"]).read_bytes() == b"png"
+
+    snap = api_client.get(f"/api/sessions/{created['id']}/pages/0/snapshot")
+    assert snap.status_code == 200
+    assert "提交" in snap.json()["snapshot"]
+
+    act = api_client.post(
+        f"/api/sessions/{created['id']}/pages/0/act",
+        json={"steps": [{"action": "click", "selector": "button"}]},
+    )
+    assert act.status_code == 200
+    assert act.json()["completed"] == 1
+
+    bad_act = api_client.post(
+        f"/api/sessions/{created['id']}/pages/0/act",
+        json={"steps": []},
+    )
+    assert bad_act.status_code == 400
 
 
 def test_session_pages_require_running(client):
