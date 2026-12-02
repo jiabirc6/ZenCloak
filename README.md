@@ -10,6 +10,12 @@ ZenCloak manages multiple browser identities through "profiles": every profile o
 
 ## 📦 Release highlights
 
+**v0.7.0**
+- AI browser automation upgrade: MCP `snapshot_page` (ARIA tree), `act_page` (batched steps), and background `open_url` without stealing focus
+- Single-instance window wake-up on relaunch & tray default click to show
+- Per-profile extension import (unpacked / `.crx` with store-ID pinning)
+- Built-in mihomo `cn_direct` rule mode, light/dark themes, profile search & tags, cookie import/export, auto-timezone on launch, custom download/export folders, in-place translation, and shutdown deadlock fix
+
 **v0.4.0**
 - Pluggable browser kernels: CloakBrowser (default), experimental Camoufox (Firefox stealth), and vanilla Chromium as a no-stealth fallback
 - Encrypted full backup / restore: profiles + login state in an AES-256 passphrase-protected archive; running profiles are safely skipped

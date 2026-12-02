@@ -14,6 +14,12 @@ ZenCloak 以「指纹档案」为单位管理多个浏览器身份：每个档�
 
 ## 📦 版本亮点
 
+**v0.7.0**
+- AI 浏览器控制增强：MCP 新增 `snapshot_page`（ARIA 结构化快照）、`act_page`（批量步骤执行）及不抢焦点的后台 `open_url`
+- 单实例再次启动自动唤醒隐藏窗口，托盘默认左键直接显示
+- 每档案扩展管理（支持未打包目录 / `.crx` 及商店 ID 固定）
+- 内置 mihomo 国内直连分流（`cn_direct`）、浅色/深色主题、档案搜索与标签、Cookie 导入导出、启动自动对齐出口 IP 时区、自定义下载/导出目录、原地翻译及退出死锁修复
+
 **v0.4.0**
 - 浏览器内核可插拔：CloakBrowser（默认）之外，可选实验性 Firefox stealth 内核 Camoufox（`pip install "zencloak[camoufox]"`），以及无隐身的标准 Chromium 保底
 - 加密全量备份 / 恢复：档案 + 登录态打包为 AES-256 口令加密压缩包，运行中档案自动跳过
