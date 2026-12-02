@@ -162,6 +162,28 @@ class SessionManager:
             }
         return result
 
+    @staticmethod
+    def _maximize_via_cdp(context: Any, page: Any) -> bool:
+        """Instant window maximization via CDP without spawning PowerShell."""
+        if not hasattr(context, "new_cdp_session"):
+            return False
+        try:
+            cdp = context.new_cdp_session(page)
+            try:
+                info = cdp.send("Browser.getWindowForTarget")
+                window_id = info.get("windowId") if isinstance(info, dict) else None
+                if window_id is not None:
+                    cdp.send(
+                        "Browser.setWindowBounds",
+                        {"windowId": window_id, "bounds": {"windowState": "maximized"}},
+                    )
+                    return True
+            finally:
+                cdp.detach()
+        except Exception:  # noqa: BLE001 - fall back to PowerShell fixup
+            pass
+        return False
+
     def run_probe(self, profile_id: str, timeout: float = 30.0) -> dict:
         """Run the fingerprint probe inside the profile's browser.
 
@@ -180,6 +202,28 @@ class SessionManager:
         if isinstance(result, Exception):
             raise SessionError(f"指纹探测失败: {result}")
         return result
+
+    @staticmethod
+    def _maximize_via_cdp(context: Any, page: Any) -> bool:
+        """Instant window maximization via CDP without spawning PowerShell."""
+        if not hasattr(context, "new_cdp_session"):
+            return False
+        try:
+            cdp = context.new_cdp_session(page)
+            try:
+                info = cdp.send("Browser.getWindowForTarget")
+                window_id = info.get("windowId") if isinstance(info, dict) else None
+                if window_id is not None:
+                    cdp.send(
+                        "Browser.setWindowBounds",
+                        {"windowId": window_id, "bounds": {"windowState": "maximized"}},
+                    )
+                    return True
+            finally:
+                cdp.detach()
+        except Exception:  # noqa: BLE001 - fall back to PowerShell fixup
+            pass
+        return False
 
     def run_page_op(
         self,
@@ -221,6 +265,28 @@ class SessionManager:
         if isinstance(result, Exception):
             raise SessionError(f"页面操作失败: {result}")
         return result
+
+    @staticmethod
+    def _maximize_via_cdp(context: Any, page: Any) -> bool:
+        """Instant window maximization via CDP without spawning PowerShell."""
+        if not hasattr(context, "new_cdp_session"):
+            return False
+        try:
+            cdp = context.new_cdp_session(page)
+            try:
+                info = cdp.send("Browser.getWindowForTarget")
+                window_id = info.get("windowId") if isinstance(info, dict) else None
+                if window_id is not None:
+                    cdp.send(
+                        "Browser.setWindowBounds",
+                        {"windowId": window_id, "bounds": {"windowState": "maximized"}},
+                    )
+                    return True
+            finally:
+                cdp.detach()
+        except Exception:  # noqa: BLE001 - fall back to PowerShell fixup
+            pass
+        return False
 
     def _run_session(self, profile: dict, session: dict[str, Any]) -> None:
         try:
@@ -281,12 +347,13 @@ class SessionManager:
                 new_tab_url = profile.get("start_url") or "https://www.google.com"
 
                 def _on_new_page(new_page: Any) -> None:
-                    threading.Thread(
-                        target=self._window_fixup,
-                        args=(profile["seed"],),
-                        name=f"maximize-page-{profile['id']}",
-                        daemon=True,
-                    ).start()
+                    if not self._maximize_via_cdp(context, new_page):
+                        threading.Thread(
+                            target=self._window_fixup,
+                            args=(profile["seed"],),
+                            name=f"maximize-page-{profile['id']}",
+                            daemon=True,
+                        ).start()
                     try:
                         if getattr(new_page, "url", "") in _BLANK_URLS:
                             new_page.goto(new_tab_url, wait_until="domcontentloaded")
@@ -797,6 +864,28 @@ class SessionManager:
         if snapshot_text is not None:
             result["snapshot"] = snapshot_text
         return result
+
+    @staticmethod
+    def _maximize_via_cdp(context: Any, page: Any) -> bool:
+        """Instant window maximization via CDP without spawning PowerShell."""
+        if not hasattr(context, "new_cdp_session"):
+            return False
+        try:
+            cdp = context.new_cdp_session(page)
+            try:
+                info = cdp.send("Browser.getWindowForTarget")
+                window_id = info.get("windowId") if isinstance(info, dict) else None
+                if window_id is not None:
+                    cdp.send(
+                        "Browser.setWindowBounds",
+                        {"windowId": window_id, "bounds": {"windowState": "maximized"}},
+                    )
+                    return True
+            finally:
+                cdp.detach()
+        except Exception:  # noqa: BLE001 - fall back to PowerShell fixup
+            pass
+        return False
 
     def _extension_dir(self, profile: dict) -> str:
         cleanup_stale_newtab_extensions(
