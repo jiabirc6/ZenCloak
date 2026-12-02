@@ -21,8 +21,10 @@
     "nav-opensource": "Open source",
     "nav-docs": "Docs",
     "btn-download": "Download",
+    "btn-download-hero": "Download v0.7.0",
     "btn-how": "How it works",
 
+    "hero-badge": "v0.7.0 · AI snapshots & batched actions, extensions & split routing →",
     "hero-h1": "Every identity,<br>its own browser.",
     "hero-sub": "One profile, one real, isolated browser. ZenCloak keeps fingerprints, cookies and history separate for every identity — kernel, proxy and stealth details included.",
 
