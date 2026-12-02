@@ -39,11 +39,6 @@
       <button id="newProfileBtn" class="btn primary">
         <i data-lucide="plus"></i>新建档案
       </button>
-      <div class="sidebar-actions">
-        <button id="importProfileBtn" class="btn" title="导入档案" type="button">
-          <i data-lucide="upload"></i>
-        </button>
-      </div>
       <input id="importFile" type="file" accept=".json,application/json" hidden>
       <input id="cookieFile" type="file" accept=".txt,.json,text/plain,application/json" hidden>
       <div class="sidebar-search">
@@ -53,25 +48,30 @@
       <div id="tagFilter" class="tag-filter" hidden></div>
       <nav id="profileList" class="profile-list" aria-label="指纹档案"></nav>
       <div class="sidebar-foot">
-        <button id="backupBtn" class="btn foot-btn" type="button" title="加密备份全部档案">
-          <i data-lucide="folder-down"></i>备份
-        </button>
-        <button id="restoreBtn" class="btn foot-btn" type="button" title="从加密备份恢复">
-          <i data-lucide="archive-restore"></i>恢复
-        </button>
-        <button id="recycleBinBtn" class="btn foot-btn" type="button">
-          <i data-lucide="trash-2"></i>回收站
-        </button>
-        <button id="settingsBtn" class="btn foot-btn" type="button" title="外观与偏好设置">
-          <i data-lucide="settings"></i>设置
-        </button>
-        <button id="quitBtn" class="btn foot-btn" type="button">
-          <i data-lucide="power"></i>退出
-        </button>
+        <div class="foot-grid">
+          <button id="importProfileBtn" class="btn foot-btn" type="button" title="导入档案">
+            <i data-lucide="upload"></i>导入
+          </button>
+          <button id="backupBtn" class="btn foot-btn" type="button" title="加密备份全部档案">
+            <i data-lucide="folder-down"></i>备份
+          </button>
+          <button id="restoreBtn" class="btn foot-btn" type="button" title="从加密备份恢复">
+            <i data-lucide="archive-restore"></i>恢复
+          </button>
+          <button id="recycleBinBtn" class="btn foot-btn" type="button" title="回收站">
+            <i data-lucide="trash-2"></i>回收站
+          </button>
+          <button id="settingsBtn" class="btn foot-btn" type="button" title="外观与偏好设置">
+            <i data-lucide="settings"></i>设置
+          </button>
+          <button id="quitBtn" class="btn foot-btn" type="button" title="退出 ZenCloak">
+            <i data-lucide="power"></i>退出
+          </button>
+        </div>
         <input id="backupFile" type="file" accept=".zip,application/zip" hidden>
         <div class="engine-row">
           <span id="engineDot" class="dot"></span>
-          <span id="engineVersion">CloakBrowser</span>
+          <span id="engineVersion">ZenCloak</span>
         </div>
       </div>
     </aside>

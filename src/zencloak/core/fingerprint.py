@@ -1,6 +1,14 @@
 import random
 
-DEFAULT_COLORS = ("#0ea5a4", "#f59e0b", "#22c55e", "#38bdf8", "#f472b6")
+DEFAULT_COLORS = (
+    "#ef4444",
+    "#f97316",
+    "#eab308",
+    "#22c55e",
+    "#06b6d4",
+    "#3b82f6",
+    "#a855f7",
+)
 SUPPORTED_SCREENS = (
     (1366, 768),
     (1440, 900),

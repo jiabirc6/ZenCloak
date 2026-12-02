@@ -1,4 +1,12 @@
-const PALETTE = ["#0ea5a4", "#f59e0b", "#22c55e", "#38bdf8", "#f472b6"];
+const PALETTE = [
+  "#ef4444",
+  "#f97316",
+  "#eab308",
+  "#22c55e",
+  "#06b6d4",
+  "#3b82f6",
+  "#a855f7",
+];
 
 const STATUS_TEXT = {
   launching: "启动中",
@@ -197,9 +205,10 @@ async function loadEngine() {
   const label = $("engineLabel");
   dot.classList.toggle("ok", state.engine.available);
   dot.classList.toggle("bad", !state.engine.available);
+  const appVer = state.engine.app_version ? ` v${state.engine.app_version}` : "";
   version.textContent = state.engine.available
-    ? `CloakBrowser ${state.engine.version || ""}`.trim()
-    : "引擎不可用";
+    ? `ZenCloak${appVer}`
+    : `ZenCloak${appVer}（引擎不可用）`;
   label.textContent = state.engine.available ? "引擎就绪" : "引擎检测中";
 }
 
@@ -244,7 +253,14 @@ function renderProfileList() {
     empty.textContent = "没有匹配的档案";
     list.appendChild(empty);
   }
+  const indexMap = new Map(state.profiles.map((p, idx) => [p.id, idx + 1]));
   for (const profile of visible) {
+    const rawNum = indexMap.get(profile.id);
+    const numBadge = rawNum
+      ? rawNum <= 20
+        ? String.fromCharCode(0x245f + rawNum)
+        : `#${rawNum}`
+      : "";
     const item = document.createElement("button");
     item.className = "profile-item" + (profile.id === state.selectedId ? " active" : "");
     item.type = "button";
@@ -256,7 +272,7 @@ function renderProfileList() {
     item.innerHTML = `
       <input type="checkbox" class="profile-check" data-profile-id="${profile.id}" aria-label="选择档案">
       <span class="pcolor" style="background:${profile.color}"></span>
-      <span class="pname">${escapeHtml(profile.name)}<small>指纹 ${profile.seed}</small>${
+      <span class="pname"><span class="pindex">${numBadge}</span>${escapeHtml(profile.name)}<small>指纹 ${profile.seed}</small>${
         tags ? `<span class="ptags">${tags}</span>` : ""
       }</span>
       <span class="pstatus ${status.status}"></span>

@@ -38,11 +38,13 @@ def test_default_profile_draft_contains_supported_option_values():
     assert draft["device_memory"] in (4, 8, 16, 32)
     assert draft["human_preset"] in ("default", "careful", "quick")
     assert draft["color"] in (
-        "#0ea5a4",
-        "#f59e0b",
+        "#ef4444",
+        "#f97316",
+        "#eab308",
         "#22c55e",
-        "#38bdf8",
-        "#f472b6",
+        "#06b6d4",
+        "#3b82f6",
+        "#a855f7",
     )
 
 

@@ -270,20 +270,6 @@ textarea {
   color: var(--sd-on-accent);
 }
 
-.sidebar-actions {
-  display: flex;
-  gap: 8px;
-}
-
-.sidebar-actions .btn {
-  flex: 1;
-}
-
-#importProfileBtn {
-  flex: 0 0 42px;
-  padding: 0;
-}
-
 /* ===== Profile list (dark) ===== */
 .sidebar-search {
   display: flex;
@@ -459,6 +445,15 @@ textarea {
   white-space: nowrap;
 }
 
+.pindex {
+  display: inline-block;
+  margin-right: 5px;
+  color: var(--sd-muted);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+}
+
 .pname small {
   display: block;
   margin-top: 1px;
@@ -507,8 +502,24 @@ textarea {
   font-size: 12px;
 }
 
+.foot-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
 .foot-btn {
   width: 100%;
+  padding: 6px 4px;
+  font-size: 12px;
+  gap: 4px;
+  justify-content: center;
+}
+
+.foot-btn svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
 }
 
 .engine-row {

@@ -624,7 +624,7 @@ def create_app(
 
     @app.get("/api/engine")
     def engine_status() -> dict:
-        return _engine_info()
+        return {**_engine_info(), "app_version": app.version}
 
     @app.get("/api/kernels")
     def kernels() -> list[dict]:
