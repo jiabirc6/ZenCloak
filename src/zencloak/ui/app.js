@@ -666,15 +666,44 @@ async function loadNodes(subscriptionId) {
 async function importSubscription() {
   const url = $("proxyImportUrl").value.trim();
   if (!url) return;
+  const customName = $("proxyImportName").value.trim();
   try {
     const meta = await api("/api/proxy/subscriptions/import", {
       method: "POST",
-      body: JSON.stringify({ url, name: subscriptionNameFromUrl(url) }),
+      body: JSON.stringify({ url, name: customName || subscriptionNameFromUrl(url) }),
     });
     state.subscriptions.push(meta);
     state.selectedSubscriptionId = meta.id;
+    $("proxyImportName").value = "";
+    $("proxyImportUrl").value = "";
     renderSubscriptionOptions();
     toast(`订阅已导入（${meta.nodes.length} 节点）`);
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
+async function renameSubscription() {
+  const subId = $("proxySubscription").value;
+  if (!subId) return;
+  const sub = state.subscriptions.find((item) => item.id === subId);
+  const currentName = sub ? sub.name || "" : "";
+  const nextName = window.prompt("输入新的订阅名称：", currentName);
+  if (nextName === null) return;
+  const trimmed = nextName.trim();
+  if (!trimmed) {
+    toast("订阅名称不能为空", true);
+    return;
+  }
+  try {
+    const meta = await api(`/api/proxy/subscriptions/${subId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name: trimmed }),
+    });
+    const index = state.subscriptions.findIndex((item) => item.id === meta.id);
+    if (index >= 0) state.subscriptions[index] = meta;
+    renderSubscriptionOptions();
+    toast("订阅已重命名");
   } catch (error) {
     toast(error.message, true);
   }
@@ -722,7 +751,16 @@ async function deleteSubscription() {
   const label = sub ? sub.name || subId : subId;
   if (!window.confirm(`删除订阅「${label}」？档案将不再能使用它的节点。`)) return;
   try {
-    await api(`/api/proxy/subscriptions/${subId}`, { method: "DELETE" });
+    try {
+      await api(`/api/proxy/subscriptions/${subId}`, { method: "DELETE" });
+    } catch (error) {
+      if (!String(error.message || "").includes("正被")) throw error;
+      if (!window.confirm(`${error.message}\n\n是否强制删除并自动清除这些档案的订阅绑定？`)) {
+        return;
+      }
+      await api(`/api/proxy/subscriptions/${subId}?force=true`, { method: "DELETE" });
+      await loadProfiles();
+    }
     state.subscriptions = state.subscriptions.filter((item) => item.id !== subId);
     if (state.selectedSubscriptionId === subId) {
       state.selectedSubscriptionId = "";
@@ -1519,6 +1557,7 @@ function bindEvents() {
     setProxyBuiltinEnabled(event.target.checked);
   });
   $("proxyImportBtn").addEventListener("click", importSubscription);
+  $("proxyRenameBtn").addEventListener("click", renameSubscription);
   $("proxySubscription").addEventListener("change", (event) => {
     state.selectedSubscriptionId = event.target.value;
     loadNodes(event.target.value);

@@ -44,6 +44,7 @@ from zencloak.core.subscriptions import (
     list_subscriptions,
     load_nodes,
     refresh_subscription,
+    rename_subscription,
 )
 
 UI_DIR = Path(__file__).parent / "ui"
@@ -689,21 +690,44 @@ def create_app(
         except Exception as exc:  # noqa: BLE001 - network failures surface to UI
             raise HTTPException(status_code=502, detail=f"刷新失败: {exc}") from exc
 
+    @app.patch("/api/proxy/subscriptions/{sub_id}")
+    def proxy_rename_subscription(sub_id: str, payload: dict[str, Any]) -> dict:
+        name = payload.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise HTTPException(status_code=400, detail="订阅名称不能为空")
+        try:
+            meta = rename_subscription(proxy_root(), sub_id, name)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if meta is None:
+            raise HTTPException(status_code=404, detail="订阅不存在")
+        return meta
+
     @app.delete("/api/proxy/subscriptions/{sub_id}")
-    def proxy_delete_subscription(sub_id: str) -> dict:
+    def proxy_delete_subscription(sub_id: str, force: bool = False) -> dict:
         subscription_or_404(sub_id)
-        users = [
-            profile["name"]
+        using_profiles = [
+            profile
             for profile in store.list_profiles()
             if profile.get("proxy_subscription_id") == sub_id
         ]
-        if users:
+        if using_profiles and not force:
+            names = [profile["name"] for profile in using_profiles]
             raise HTTPException(
                 status_code=409,
-                detail=f"该订阅正被 {len(users)} 个档案使用：{'、'.join(users)}",
+                detail=f"该订阅正被 {len(names)} 个档案使用：{'、'.join(names)}",
+            )
+        for profile in using_profiles:
+            store.update_profile(
+                profile["id"],
+                {
+                    "proxy_subscription_id": None,
+                    "proxy_region": None,
+                    "proxy_node": None,
+                },
             )
         delete_subscription(proxy_root(), sub_id)
-        return {"ok": True}
+        return {"ok": True, "unbound": len(using_profiles)}
 
     @app.post("/api/proxy/nodes/test")
     def proxy_test_node(payload: dict[str, Any]) -> dict:

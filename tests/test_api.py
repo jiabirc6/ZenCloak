@@ -636,6 +636,35 @@ proxies:
     )
     response = api_client.delete(f"/api/proxy/subscriptions/{meta['id']}")
     assert response.status_code == 200
+
+
+def test_proxy_subscription_rename_and_force_delete(client):
+    api_client, _, _ = client
+    source = """
+proxies:
+  - {name: 测试节点, type: vless, server: 1.2.3.4, port: 443}
+"""
+    meta = api_client.post(
+        "/api/proxy/subscriptions/import", json={"source": source, "name": "原名"}
+    ).json()
+    renamed = api_client.patch(
+        f"/api/proxy/subscriptions/{meta['id']}", json={"name": "新机场名"}
+    )
+    assert renamed.status_code == 200
+    assert renamed.json()["name"] == "新机场名"
+
+    created = api_client.post("/api/profiles", json=_draft()).json()
+    profile = api_client.get(f"/api/profiles/{created['id']}").json()
+    api_client.put(
+        f"/api/profiles/{created['id']}",
+        json={**profile, "proxy_enabled": True, "proxy_mode": "mihomo",
+              "proxy_subscription_id": meta["id"]},
+    )
+
+    forced = api_client.delete(f"/api/proxy/subscriptions/{meta['id']}?force=true")
+    assert forced.status_code == 200
+    assert forced.json()["unbound"] == 1
+    assert api_client.get(f"/api/profiles/{created['id']}").json()["proxy_subscription_id"] is None
     subs = api_client.get("/api/proxy/subscriptions").json()
     assert meta["id"] not in [s["id"] for s in subs]
 

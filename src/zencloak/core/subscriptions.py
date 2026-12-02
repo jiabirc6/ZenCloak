@@ -247,6 +247,26 @@ def get_subscription(
     return json.loads(meta_path.read_text(encoding="utf-8"))
 
 
+def rename_subscription(
+    data_root: str | Path, sub_id: str, name: str
+) -> dict[str, Any] | None:
+    """Update the display name of an existing subscription."""
+    cleaned = name.strip()
+    if not cleaned:
+        raise ValueError("订阅名称不能为空")
+    sub_dir = _sub_dir(data_root, sub_id)
+    meta_path = sub_dir / "meta.json"
+    if not meta_path.exists():
+        return None
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta["name"] = cleaned[:64]
+    meta_path.write_text(
+        json.dumps(meta, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return meta
+
+
 def delete_subscription(data_root: str | Path, sub_id: str) -> bool:
     """Remove a stored subscription directory. Returns True when deleted."""
     sub_dir = _sub_dir(data_root, sub_id)

@@ -341,6 +341,7 @@
               <div class="field full">
                 <label for="proxyImportUrl">订阅地址</label>
                 <div class="inline-row">
+                  <input id="proxyImportName" type="text" placeholder="名称（可选）" style="flex:0 0 150px">
                   <input id="proxyImportUrl" type="url" placeholder="https://example.com/config.yaml">
                   <button id="proxyImportBtn" class="btn" type="button">导入订阅</button>
                 </div>
@@ -349,6 +350,9 @@
                 <label for="proxySubscription">订阅</label>
                 <div class="inline-row">
                   <select id="proxySubscription"></select>
+                  <button id="proxyRenameBtn" class="btn" type="button" title="重命名当前订阅">
+                    <i data-lucide="pencil"></i>
+                  </button>
                   <button id="proxyRefreshBtn" class="btn" type="button" title="重新拉取机场节点">
                     <i data-lucide="refresh-cw"></i>刷新
                   </button>
