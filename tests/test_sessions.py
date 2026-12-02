@@ -47,6 +47,9 @@ class FakePage:
     def wait_for_timeout(self, ms):
         self.waited = getattr(self, "waited", []) + [ms]
 
+    def bring_to_front(self):
+        self.brought_to_front = getattr(self, "brought_to_front", 0) + 1
+
     @property
     def keyboard(self):
         page = self
@@ -622,6 +625,18 @@ def test_run_page_op_snapshot_and_act(tmp_path):
         manager.run_page_op(
             "aaaaaaaaaaaa", "act", index=0, steps=[{"action": "invalid"}]
         )
+
+
+def test_open_url_background_restores_focus_and_returns_page_index(tmp_path):
+    manager, contexts = _manager(tmp_path)
+    manager.launch(_profile())
+    _wait_status(manager, "aaaaaaaaaaaa", "running")
+    first_page = contexts[0][1].pages[0]
+
+    res = manager.open_url("aaaaaaaaaaaa", "https://example.com", background=True)
+    assert res["opened"] is True
+    assert res["page_index"] == 1
+    assert getattr(first_page, "brought_to_front", 0) == 1
 
 
 def test_run_page_op_rejects_unknown_op_and_bad_index(tmp_path):

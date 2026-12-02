@@ -95,13 +95,13 @@ def stop_session(profile_id: str) -> str:
     return _json_text(_request("POST", f"/api/sessions/{profile_id}/stop"))
 
 
-def open_url(profile_id: str, url: str) -> str:
-    """在指定档案的浏览器里打开一个 http/https 网址（新标签页）。"""
+def open_url(profile_id: str, url: str, background: bool = True) -> str:
+    """在指定档案的浏览器里打开一个 http/https 网址（新标签页，默认后台打开不抢焦点，返回 page_index）。"""
     return _json_text(
         _request(
             "POST",
             f"/api/sessions/{profile_id}/open",
-            payload={"url": url},
+            payload={"url": url, "background": background},
         )
     )
 

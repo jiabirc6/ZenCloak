@@ -614,7 +614,11 @@ def create_app(
         if normalized is None:
             raise HTTPException(status_code=400, detail="url 不能为空")
         try:
-            return sessions.open_url(profile_id, normalized)
+            return sessions.open_url(
+                profile_id,
+                normalized,
+                background=bool(payload.get("background", False)),
+            )
         except SessionError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 

@@ -66,11 +66,11 @@ class FakeSessions:
         }
         return self.status(profile_id)
 
-    def open_url(self, profile_id, url):
+    def open_url(self, profile_id, url, background=False):
         if self.sessions.get(profile_id, {}).get("status") != "running":
             raise SessionError("档案未运行")
-        self.opened.append((profile_id, url))
-        return self.status(profile_id)
+        self.opened.append((profile_id, url, background))
+        return {**self.status(profile_id), "opened": True, "page_index": 1}
     def run_page_op(self, profile_id, op, index=None, max_chars=None, path=None, timeout=30.0, **kwargs):
         if self.sessions.get(profile_id, {}).get("status") != "running":
             raise SessionError("档案未运行")

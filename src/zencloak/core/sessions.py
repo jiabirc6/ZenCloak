@@ -136,7 +136,7 @@ class SessionManager:
             "error": None,
         }
 
-    def open_url(self, profile_id: str, url: str) -> dict:
+    def open_url(self, profile_id: str, url: str, background: bool = False) -> dict:
         parsed = urlsplit(url)
         if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
             raise SessionError("仅支持 http/https URL")
@@ -144,12 +144,22 @@ class SessionManager:
             session = self._sessions.get(profile_id)
             if not session or session["status"] not in {"launching", "running"}:
                 raise SessionError("档案未运行")
-            item = {"url": url, "event": threading.Event(), "opened": False}
+            item = {
+                "url": url,
+                "background": background,
+                "event": threading.Event(),
+                "opened": False,
+                "page_index": None,
+            }
             session["urls"].put(item)
         item["event"].wait(timeout=15)
         result = self.status(profile_id)
         if isinstance(result, dict):
-            result = {**result, "opened": item["opened"]}
+            result = {
+                **result,
+                "opened": item["opened"],
+                "page_index": item["page_index"],
+            }
         return result
 
     def run_probe(self, profile_id: str, timeout: float = 30.0) -> dict:
@@ -305,7 +315,11 @@ class SessionManager:
             elif item.get("kind") == "page_op":
                 item["result"] = self._execute_page_op(context, item)
             else:
-                item["opened"] = self._open_page(context, item["url"])
+                opened, page_index = self._open_page(
+                    context, item["url"], background=bool(item.get("background"))
+                )
+                item["opened"] = opened
+                item["page_index"] = page_index
             item["event"].set()
 
     def _prepare_start_page(self, context: Any, profile: dict) -> None:
@@ -612,12 +626,34 @@ class SessionManager:
             except Exception:  # noqa: BLE001 - skip if creation fails
                 pass
 
-    def _open_page(self, context: Any, url: str) -> bool:
+    def _open_page(
+        self, context: Any, url: str, background: bool = False
+    ) -> tuple[bool, int | None]:
+        prev_page = None
+        if background:
+            existing = list(getattr(context, "pages", []) or [])
+            for candidate in existing:
+                try:
+                    if candidate.evaluate("document.visibilityState === 'visible'"):
+                        prev_page = candidate
+                        break
+                except Exception:  # noqa: BLE001
+                    pass
+            if prev_page is None and existing:
+                prev_page = existing[0]
         try:
-            context.new_page().goto(url, timeout=60000)
-            return True
+            page = context.new_page()
+            page.goto(url, timeout=60000)
+            if background and prev_page is not None:
+                try:
+                    prev_page.bring_to_front()
+                except Exception:  # noqa: BLE001
+                    pass
+            pages = list(getattr(context, "pages", []) or [])
+            page_index = pages.index(page) if page in pages else None
+            return True, page_index
         except Exception:  # noqa: BLE001 - a dead page should not kill session
-            return False
+            return False, None
 
     def _execute_probe(self, context: Any) -> Any:
         try:
