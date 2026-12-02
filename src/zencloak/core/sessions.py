@@ -278,15 +278,22 @@ class SessionManager:
                 daemon=True,
             ).start()
             if hasattr(context, "on"):
-                context.on(
-                    "page",
-                    lambda _page: threading.Thread(
+                new_tab_url = profile.get("start_url") or "https://www.google.com"
+
+                def _on_new_page(new_page: Any) -> None:
+                    threading.Thread(
                         target=self._window_fixup,
                         args=(profile["seed"],),
                         name=f"maximize-page-{profile['id']}",
                         daemon=True,
-                    ).start(),
-                )
+                    ).start()
+                    try:
+                        if getattr(new_page, "url", "") in _BLANK_URLS:
+                            new_page.goto(new_tab_url, wait_until="domcontentloaded")
+                    except Exception:  # noqa: BLE001
+                        pass
+
+                context.on("page", _on_new_page)
             cdp = None
             while not session["stop_event"].is_set():
                 if not context.browser.is_connected():
