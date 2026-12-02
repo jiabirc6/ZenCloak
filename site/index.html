@@ -120,12 +120,12 @@
           <div class="feat reveal d1 in">
             <div class="metric" data-i18n="feat-2-m">零状态</div>
             <h3 data-i18n="feat-2-h">每次彻底隔离</h3>
-            <p data-i18n="feat-2-p">Cookie、登录态和历史只存在于各自档案目录。档案之间不共享任何东西，会话之间不泄漏任何数据。</p>
+            <p data-i18n="feat-2-p">Cookie、登录态、历史与浏览器扩展均按档案目录独立隔离，支持 Cookie 导入导出与每档案扩展管理，互不泄漏。</p>
           </div>
           <div class="feat reveal in">
             <div class="metric">Mihomo</div>
-            <h3 data-i18n="feat-3-h">内置代理管理</h3>
-            <p data-i18n="feat-3-p">订阅导入 / 刷新、机场节点自动展开、按地区筛选、并发真实延迟测速与出口 IP 检测，全部内置。</p>
+            <h3 data-i18n="feat-3-h">内置代理与国内分流</h3>
+            <p data-i18n="feat-3-p">订阅导入 / 刷新、机场节点展开、并发测速、出口 IP 检测与国内网站直连分流（cn_direct），全部内置。</p>
           </div>
           <div class="feat reveal d1 in">
             <div class="metric">AES-256</div>
@@ -139,8 +139,8 @@
           </div>
           <div class="feat reveal d1 in">
             <div class="metric">API · MCP · CDP</div>
-            <h3 data-i18n="feat-6-h">脚本与 AI 全接入</h3>
-            <p data-i18n="feat-6-p">本地 API 只监听 127.0.0.1 随机端口；MCP Server 供 AI 助手直接操控；CDP attach 供外部 Playwright / Selenium 脚本接入。</p>
+            <h3 data-i18n="feat-6-h">AI 助手与脚本全接入</h3>
+            <p data-i18n="feat-6-p">MCP 支持 ARIA 页面快照（snapshot）、批量交互（act）与后台无感打开不抢焦点；同时提供本地 HTTP API 与 CDP attach。</p>
           </div>
         </div>
       </div>
@@ -176,7 +176,7 @@
         </div>
         <div class="step">
           <span class="sidx">03</span>
-          <div><h3 data-i18n="step-3-h">自动化</h3><p data-i18n="step-3-p">本地 API 驱动脚本，MCP Server 接入 AI 助手，CDP attach 供 Playwright / Selenium 直接操控。</p></div>
+          <div><h3 data-i18n="step-3-h">自动化</h3><p data-i18n="step-3-p">MCP 原生支持页面快照与批量操作且不抢前台焦点，亦可走本地 API 或 CDP attach 接入 Playwright。</p></div>
         </div>
       </div>
     </div>

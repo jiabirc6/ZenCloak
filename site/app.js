@@ -96,7 +96,8 @@
       "pid " + P("=") + " profile[" + S('"id"') + "]",
       "requests." + F("post") + "(API " + P("+") + " " + S('"/api/sessions/"') + " " + P("+") + " pid " + P("+") + " " + S('"/launch"') + ")",
       "requests." + F("post") + "(API " + P("+") + " " + S('"/api/sessions/"') + " " + P("+") + " pid " + P("+") + " " + S('"/open"') + ",",
-      "    json" + P("=") + " {" + S('"url"') + P(":") + " " + S('"https://example.com"') + "})"
+      "    json" + P("=") + " {" + S('"url"') + P(":") + " " + S('"https://example.com"') + ", " + S('"background"') + P(":") + " " + K("True") + "})",
+      "snap " + P("=") + " requests." + F("get") + "(API " + P("+") + " " + S('"/api/sessions/"') + " " + P("+") + " pid " + P("+") + " " + S('"/pages/1/snapshot"') + ")." + F("json") + "()"
     ],
     js: [
       M("__JS_COMMENT__"),
