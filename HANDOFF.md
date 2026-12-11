@@ -28,19 +28,21 @@ git log --oneline -5
 | 项目 | 值 |
 |---|---|
 | 版本 | `0.7.0` |
-| 测试 | ✅ 434 passed（约 52 秒） |
+| 测试 | ✅ 458 passed（约 50 秒） |
 | 依赖 | cloakbrowser 0.3.31 / playwright 1.60.0 / fastapi 0.141.1 |
 
 ## 已完成
 
 ### 客户端功能
 
-- 多指纹档案管理：指纹种子、时区、语言、屏幕、CPU 核数、设备内存、User-Agent
+- 多指纹档案管理：指纹种子、时区、语言、屏幕、CPU 核数、设备内存、User-Agent、常用置顶（`favorite`）
 - 可插拔内核（R2）：CloakBrowser（默认）/ Camoufox（实验）/ Google Chrome（官方正式版，自动扫描本机 `chrome.exe`，缺省时置灰提示安装；隐藏 Playwright 自动化横幅与 `webdriver` 标记，保留原生硬件指纹与扩展支持，兼容旧 `chromium` 档案字段迁移）
+- Fail-Closed 代理防泄漏与原生硬化（`chromium_hardening.py`）：启用代理时自动注入 `--disable-quic`、`--force-webrtc-ip-handling-policy=disable_non_proxied_udp`、`--host-resolver-rules` 与 `Preferences` WebRTC 策略双锁；同步写入 `--accept-lang` / `profile.name` / `Local State` (`os_password_blank: false`)；附加零指纹副作用省内存参数及停止/手动清理缓存（保留登录态）
 - 独立持久化 profile：cookie、登录态、历史数据按档案隔离
-- HTTP / SOCKS5 代理 + 内置 Mihomo（订阅、节点测速、出口 IP 检测）
+- HTTP / SOCKS5 代理 + 内置 Mihomo（订阅、**单行/批量多协议分享链接导入自建节点池 `proxy_uri.py`**、节点测速、出口 IP 检测、**实时外联域名日志查看**、**家宽/动态代理换 IP 回调接口（含 SSRF 拦截）**）
 - 代理密码 DPAPI 加密落盘
-- 一致性预检：出口 IP 地理位置 vs 档案时区/语言，一键修正
+- 一致性预检与启动防呆：出口 IP 地理位置 vs 档案时区/语言一键修正 + 启动前节点地区与时区冲突弹窗提示
+- 多窗口效率工具：每档案实时内存占用统计（`psutil`）、一键「定位窗口」、多窗口平铺（`grid` 网格 / `split-grid` 左控右窗 / 全部最大化，含 Win32 7px DWM 边框补偿）
 - TTS 语音包伪装：按档案语言重写 speechSynthesis 语音列表
 - 指纹体检报告：webdriver / WebRTC / Canvas 噪声 / UA 一键深检
 - 加密全量备份 / 恢复（R4）：AES-256 口令加密 zip，运行中档案自动跳过
@@ -97,7 +99,7 @@ git log --oneline -5
 | **R6 指纹克隆** | REMEDIATION | 从本机真实浏览器采集生成档案。**代码中零实现痕迹**（已核实）。方案见 REMEDIATION 第 89 行：复用 `health.py` 的 PROBE_JS，在非隐身临时上下文跑探测，采集 GPU/屏幕/UA/hardwareConcurrency/deviceMemory |
 | **R8 app.js 拆分** | REMEDIATION | `src/zencloak/ui/app.js` 已约 1670 行（2026-11-14 实测 1669）。原计划要求在 R1/R2/R4 的 UI 改动**之前**做，但三项均已完成，**窗口已错过**，现在做难度更高。纯重构，无用户可见收益 |
 | **R5 第二步** | REMEDIATION | 已调查完毕，见下节。**待定** |
-| 代理池管理 | ROADMAP 近期 | 集中保存、绑定档案、连通性测试、出口 IP 显示。**代码中未实现** |
+| 代理池管理 | ROADMAP 近期 | 已补齐多协议单链/批量分享链接导入节点池、测速与换 IP 回调；独立跨档案代理对象绑定待后续按需细化 |
 | 扩展指纹参数 UI | ROADMAP 近期 | WebRTC、Canvas/WebGL/WebGPU 噪声、GPU、移动端指纹。**`models.py` 中无相关字段** |
 | 窗口同步 / RPA 模板 | ROADMAP 中期 | 未实现 |
 | 档案导入迁移 | ROADMAP 中期 | Dolphin{anty} / GoLogin / Multilogin，未实现 |
