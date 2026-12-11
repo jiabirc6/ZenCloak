@@ -9,6 +9,14 @@ from urllib.parse import urlsplit
 import cloakbrowser.browser as _cloakbrowser_browser
 from cloakbrowser import launch_persistent_context
 
+from .chromium_hardening import (
+    build_accept_lang_value,
+    build_fail_closed_proxy_args,
+    build_memory_saver_args,
+    clear_profile_caches,
+    merge_enable_features,
+    write_native_preferences,
+)
 from .consistency import lookup_ip_geo
 from .downloads import attach_download_handler
 from .extensions import (
@@ -299,6 +307,13 @@ class SessionManager:
             with self._lock:
                 session["cdp_port"] = cdp_port
             kernel = profile.get("kernel", "cloak")
+            if kernel in {"cloak", "chrome", "chromium"}:
+                write_native_preferences(
+                    self._profile_dir(profile),
+                    enforce_webrtc_fail_closed=bool(proxy_server or profile.get("proxy")),
+                    locale=profile.get("locale"),
+                    profile_name=profile.get("name"),
+                )
             closer = None
             if kernel == "cloak":
                 context = self._launcher(
@@ -389,6 +404,12 @@ class SessionManager:
                 session["error"] = f"{type(exc).__name__}: {exc}"
         finally:
             self._stop_proxy(profile["id"])
+            if session.get("clear_cache") and profile.get("kernel", "cloak") in {
+                "cloak",
+                "chrome",
+                "chromium",
+            }:
+                clear_profile_caches(self._profile_dir(profile))
 
     def _open_urls_from_queue(self, context: Any, session: dict[str, Any]) -> None:
         while True:
@@ -433,18 +454,27 @@ class SessionManager:
                 except Exception:  # noqa: BLE001 - best effort fallback
                     pass
 
-    def stop(self, profile_id: str) -> dict:
+    def stop(self, profile_id: str, clear_cache: bool = False) -> dict:
         # ``status()`` acquires ``self._lock`` as well, and ``threading.Lock``
         # is not reentrant, so it must never be called while this block holds
         # the lock. Doing that deadlocked the caller outright: stop_all() walks
         # every session, reaches the first one that is not running, and hangs
         # with the lock held. That is what wedged the tray Exit and the
         # /api/shutdown route together, since neither could finish its teardown.
+        should_clear_now = False
         with self._lock:
             session = self._sessions.get(profile_id)
             if session and session["status"] in {"launching", "running"}:
+                if clear_cache:
+                    session["clear_cache"] = True
                 session["stop_event"].set()
                 session["status"] = "stopping"
+            elif clear_cache and (
+                not session or session["status"] not in {"launching", "running", "stopping"}
+            ):
+                should_clear_now = True
+        if should_clear_now:
+            clear_profile_caches(self.profile_dir(profile_id))
         return self.status(profile_id)
 
     def stop_all(self, wait: bool = True) -> None:
@@ -544,12 +574,14 @@ class SessionManager:
             f"--fingerprint-screen-width={profile['screen_width']}",
             f"--fingerprint-screen-height={profile['screen_height']}",
             f"--lang={profile['locale']}",
+            f"--accept-lang={build_accept_lang_value(profile.get('locale'))}",
             "--hide-crash-restore-bubble",
             "--test-type",
             "--start-maximized",
             f"--fingerprint-locale={profile['locale']}",
             f"--disable-features={_DISABLE_FEATURES}",
-            "--enable-features=Translate",
+            merge_enable_features(["Translate"]),
+            *build_memory_saver_args(),
         ]
         if cdp_port:
             args.append(f"--remote-debugging-port={cdp_port}")
@@ -579,6 +611,7 @@ class SessionManager:
         proxy = profile.get("proxy")
         if proxy_server:
             kwargs["proxy"] = {"server": proxy_server}
+            args.extend(build_fail_closed_proxy_args())
         elif proxy:
             proxy_dict = {
                 "server": f"{proxy['type']}://{proxy['host']}:{proxy['port']}"
@@ -587,6 +620,7 @@ class SessionManager:
                 proxy_dict["username"] = proxy["username"]
                 proxy_dict["password"] = proxy.get("password", "")
             kwargs["proxy"] = proxy_dict
+            args.extend(build_fail_closed_proxy_args(proxy.get("host")))
         else:
             # Without this Chromium would silently inherit the Windows
             # system proxy; profiles with no built-in proxy must go direct.

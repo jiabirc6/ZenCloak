@@ -56,7 +56,10 @@ class FakeSessions:
         }
         return self.status(profile_id)
 
-    def stop(self, profile_id):
+    def stop(self, profile_id, clear_cache: bool = False):
+        self.cleared_cache = getattr(self, "cleared_cache", [])
+        if clear_cache:
+            self.cleared_cache.append(profile_id)
         self.sessions[profile_id] = {
             "profile_id": profile_id,
             "status": "stopped",
@@ -264,12 +267,16 @@ def test_launch_endpoint_missing_profile_returns_404(client):
 
 
 def test_stop_endpoint_returns_stopped(client):
-    api_client, _, _ = client
+    api_client, _, sessions = client
     profile = api_client.post("/api/profiles", json=_draft()).json()
     api_client.post(f"/api/sessions/{profile['id']}/launch")
     response = api_client.post(f"/api/sessions/{profile['id']}/stop")
     assert response.status_code == 200
     assert response.json()["status"] == "stopped"
+
+    cleared = api_client.post(f"/api/sessions/{profile['id']}/stop?clear_cache=true")
+    assert cleared.status_code == 200
+    assert profile["id"] in sessions.cleared_cache
 
 
 def test_open_url_endpoint_requires_running_session(client):

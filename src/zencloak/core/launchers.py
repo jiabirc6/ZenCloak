@@ -21,6 +21,12 @@ import sys
 from pathlib import Path
 from typing import Any, Callable
 
+from .chromium_hardening import (
+    build_accept_lang_value,
+    build_fail_closed_proxy_args,
+    build_memory_saver_args,
+    merge_enable_features,
+)
 from .identifiers import require_id, resolve_within
 
 _CHROME_INSTALL_HINT = (
@@ -144,11 +150,13 @@ def _chrome_kwargs(
     # persisted window placement then hides the page bottom behind it.
     args = [
         f"--lang={profile['locale']}",
+        f"--accept-lang={build_accept_lang_value(profile.get('locale'))}",
         "--start-maximized",
         "--hide-crash-restore-bubble",
         "--test-type",
         "--disable-blink-features=AutomationControlled",
-        "--enable-features=Translate",
+        merge_enable_features(["Translate"]),
+        *build_memory_saver_args(),
     ]
     if profile.get("user_agent"):
         args.append(f"--user-agent={profile['user_agent']}")
@@ -171,6 +179,7 @@ def _chrome_kwargs(
         kwargs["executable_path"] = executable_path
     if proxy_server:
         kwargs["proxy"] = {"server": proxy_server}
+        args.extend(build_fail_closed_proxy_args())
     elif proxy:
         server = f"{proxy['type']}://{proxy['host']}:{proxy['port']}"
         entry: dict[str, str] = {"server": server}
@@ -178,6 +187,7 @@ def _chrome_kwargs(
             entry["username"] = proxy["username"]
             entry["password"] = proxy.get("password", "")
         kwargs["proxy"] = entry
+        args.extend(build_fail_closed_proxy_args(proxy.get("host")))
     else:
         args.append("--no-proxy-server")
     return kwargs

@@ -77,9 +77,12 @@ def test_chrome_kwargs_lang_cdp_extension_no_proxy_and_stealth_flags():
     assert kwargs["no_viewport"] is True
     assert "--disable-blink-features=AutomationControlled" in kwargs["args"]
     assert "--lang=zh-HK" in kwargs["args"]
+    assert "--accept-lang=zh-HK,zh" in kwargs["args"]
+    assert "--renderer-process-limit=4" in kwargs["args"]
     assert "--remote-debugging-port=55555" in kwargs["args"]
     assert "--load-extension=C:/ext/newtab-v3" in kwargs["args"]
     assert "--no-proxy-server" in kwargs["args"]
+    assert "--disable-quic" not in kwargs["args"]
     assert kwargs["user_data_dir"] == "C:/data/aaaaaaaaaaaa"
     assert kwargs["timezone_id"] == "Asia/Hong_Kong"
     assert kwargs["locale"] == "zh-HK"
@@ -90,6 +93,8 @@ def test_chrome_kwargs_proxy_server_and_manual_proxy():
     kwargs = _chrome_kwargs(_profile(), "dir", "socks5://127.0.0.1:1080", None, None)
     assert kwargs["proxy"] == {"server": "socks5://127.0.0.1:1080"}
     assert "--no-proxy-server" not in kwargs["args"]
+    assert "--disable-quic" in kwargs["args"]
+    assert "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost" in kwargs["args"]
     manual = _chrome_kwargs(
         _profile(proxy={"type": "http", "host": "p.example", "port": 8080,
                         "username": "u", "password": "p"}),
@@ -97,6 +102,10 @@ def test_chrome_kwargs_proxy_server_and_manual_proxy():
     )
     assert manual["proxy"]["server"] == "http://p.example:8080"
     assert manual["proxy"]["username"] == "u"
+    assert (
+        "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost, EXCLUDE p.example"
+        in manual["args"]
+    )
 
 
 def test_chrome_kwargs_user_agent():

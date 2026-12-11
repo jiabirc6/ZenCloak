@@ -429,6 +429,7 @@ function renderForm() {
   $("duplicateBtn").disabled = !hasProfile;
   $("exportBtn").disabled = !hasProfile;
   $("downloadsBtn").disabled = !hasProfile;
+  $("clearCacheBtn").disabled = !hasProfile;
   if (!profile) {
     $("profileForm").reset();
     $("colorPicker").innerHTML = "";
@@ -1348,6 +1349,19 @@ async function stopProfile() {
   }
 }
 
+async function clearProfileCache() {
+  if (!state.selectedId) return;
+  try {
+    await api(`/api/sessions/${state.selectedId}/stop?clear_cache=true`, {
+      method: "POST",
+    });
+    await loadSessions();
+    toast("已清理缓存（登录态已保留）");
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
 async function openDetectUrl(url) {
   if (!state.selectedId) return;
   const session = statusOf(state.selectedId);
@@ -1531,6 +1545,7 @@ function bindEvents() {
   $("duplicateBtn").addEventListener("click", duplicateProfile);
   $("exportBtn").addEventListener("click", exportProfile);
   $("downloadsBtn").addEventListener("click", openDownloadsFolder);
+  $("clearCacheBtn").addEventListener("click", clearProfileCache);
   $("importProfileBtn").addEventListener("click", pickImportFile);
   $("importFile").addEventListener("change", importProfileFromFile);
   $("profileSearch").addEventListener("input", (event) => {

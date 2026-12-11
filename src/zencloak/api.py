@@ -564,9 +564,9 @@ def create_app(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.post("/api/sessions/{profile_id}/stop")
-    def stop_session(profile_id: str) -> dict:
+    def stop_session(profile_id: str, clear_cache: bool = False) -> dict:
         profile_or_404(profile_id)
-        return sessions.stop(profile_id)
+        return sessions.stop(profile_id, clear_cache=clear_cache)
 
     @app.post("/api/sessions/batch-launch")
     def batch_launch(payload: dict[str, Any]) -> list[dict]:

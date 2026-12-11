@@ -278,7 +278,9 @@ def test_launch_re_enables_translate_feature(tmp_path):
     manager.launch(_profile())
     _wait_status(manager, "aaaaaaaaaaaa", "running")
     args = contexts[0][0]["args"]
-    assert "--enable-features=Translate" in args
+    enable_flags = [a for a in args if a.startswith("--enable-features=")]
+    assert len(enable_flags) == 1
+    assert "Translate" in enable_flags[0].split("=", 1)[1].split(",")
     disable = next(
         arg for arg in args if arg.startswith("--disable-features=")
     )
@@ -1043,3 +1045,55 @@ def test_maximize_stops_at_first_window_handle(monkeypatch):
     monkeypatch.setattr(window.time, "sleep", lambda _: None)
     assert window.maximize_profile_window(12345, timeout=5) is True
     assert len(calls) == 1
+
+
+def test_launch_writes_native_prefs_and_fail_closed_proxy_args(tmp_path):
+    import json
+
+    proxy = FakeProxyManager()
+    manager, contexts = _manager(tmp_path, proxy_manager=proxy)
+    profile = {
+        **_profile(),
+        "name": "美区主号",
+        "locale": "en-US",
+        "proxy_enabled": True,
+        "proxy_mode": "mihomo",
+        "proxy_subscription_id": "sub123",
+    }
+    manager.launch(profile)
+    _wait_status(manager, "aaaaaaaaaaaa", "running")
+
+    kwargs = contexts[0][0]
+    assert "--accept-lang=en-US,en" in kwargs["args"]
+    assert "--disable-quic" in kwargs["args"]
+    assert "--renderer-process-limit=4" in kwargs["args"]
+    assert any(
+        a.startswith("--enable-features=Translate,HighEfficiencyModeAvailable,MemorySaverModeAvailable")
+        for a in kwargs["args"]
+    )
+
+    prefs_path = tmp_path / "aaaaaaaaaaaa" / "Default" / "Preferences"
+    prefs = json.loads(prefs_path.read_text(encoding="utf-8"))
+    assert prefs["webrtc"]["ip_handling_policy"] == "disable_non_proxied_udp"
+    assert prefs["webrtc"]["multiple_routes_enabled"] is False
+    assert prefs["profile"]["name"] == "美区主号"
+    manager.stop_all()
+
+
+def test_stop_with_clear_cache_removes_cache_but_keeps_cookies(tmp_path):
+    manager, _ = _manager(tmp_path)
+    profile = _profile()
+    profile_dir = tmp_path / "aaaaaaaaaaaa"
+    cache_dir = profile_dir / "Default" / "Cache"
+    cache_dir.mkdir(parents=True)
+    (cache_dir / "f_00001").write_text("junk", encoding="utf-8")
+    cookies = profile_dir / "Default" / "Cookies"
+    cookies.write_text("session-cookie", encoding="utf-8")
+
+    manager.launch(profile)
+    _wait_status(manager, "aaaaaaaaaaaa", "running")
+    manager.stop("aaaaaaaaaaaa", clear_cache=True)
+    _wait_status(manager, "aaaaaaaaaaaa", "stopped")
+
+    assert not cache_dir.exists()
+    assert cookies.read_text(encoding="utf-8") == "session-cookie"
