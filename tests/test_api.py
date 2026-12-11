@@ -795,15 +795,25 @@ def test_backup_export_skips_running_profile(client):
     assert profile["id"] not in data["profiles"]
 
 
-def test_kernels_endpoint(client):
+def test_kernels_endpoint(client, monkeypatch, tmp_path):
+    fake_chrome = tmp_path / "chrome.exe"
+    fake_chrome.write_text("exe", encoding="utf-8")
+    monkeypatch.setenv("ZENCLOAK_CHROME_BINARY", str(fake_chrome))
     api_client, _, _ = client
     resp = api_client.get("/api/kernels")
     assert resp.status_code == 200
     kernels = resp.json()
-    assert [k["id"] for k in kernels] == ["cloak", "camoufox", "chromium"]
+    assert [k["id"] for k in kernels] == ["cloak", "camoufox", "chrome"]
     by_id = {k["id"]: k for k in kernels}
     assert by_id["cloak"]["available"] is True
-    assert by_id["chromium"]["available"] is True
+    assert by_id["chrome"]["available"] is True
+
+
+def test_legacy_chromium_kernel_migrates_to_chrome(client):
+    api_client, store, _ = client
+    draft = {**_draft("旧内核迁移"), "kernel": "chromium"}
+    created = store.create_profile(draft)
+    assert created["kernel"] == "chrome"
 
 
 def test_cookie_export_returns_netcape_and_json(client):

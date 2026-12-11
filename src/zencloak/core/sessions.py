@@ -306,7 +306,7 @@ class SessionManager:
                 )
             else:
                 # Camoufox is Firefox: MV3 Chromium extensions do not apply.
-                if kernel == "chromium":
+                if kernel in {"chrome", "chromium"}:
                     ext_dir = ",".join(
                         [self._extension_dir(profile)]
                         + user_extension_dirs(self.data_root, profile["id"])
@@ -337,17 +337,19 @@ class SessionManager:
             # every launch. Re-maximize so Windows recomputes from the
             # current work area. Daemon thread: stop() joins this thread with
             # a 5s timeout and the window fixup must never delay it.
-            threading.Thread(
-                target=self._window_fixup,
-                args=(profile["seed"],),
-                name=f"maximize-{profile['id']}",
-                daemon=True,
-            ).start()
+            pages = list(getattr(context, "pages", []) or [])
+            if not (pages and self._maximize_via_cdp(context, pages[0])) and kernel == "cloak":
+                threading.Thread(
+                    target=self._window_fixup,
+                    args=(profile["seed"],),
+                    name=f"maximize-{profile['id']}",
+                    daemon=True,
+                ).start()
             if hasattr(context, "on"):
                 new_tab_url = profile.get("start_url") or "https://www.google.com"
 
                 def _on_new_page(new_page: Any) -> None:
-                    if not self._maximize_via_cdp(context, new_page):
+                    if not self._maximize_via_cdp(context, new_page) and kernel == "cloak":
                         threading.Thread(
                             target=self._window_fixup,
                             args=(profile["seed"],),

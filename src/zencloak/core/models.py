@@ -67,7 +67,7 @@ class Profile(BaseModel):
     # tag that no profile carries simply stops existing.
     tags: list[str] = Field(default_factory=list)
     seed: int = Field(ge=10000, le=99999)
-    kernel: Literal["cloak", "camoufox", "chromium"] = "cloak"
+    kernel: Literal["cloak", "camoufox", "chrome"] = "cloak"
     timezone: str = Field(min_length=1)
     locale: str = Field(min_length=1)
     platform: Literal["windows"] = "windows"
@@ -109,6 +109,14 @@ class Profile(BaseModel):
     headless: bool = False
     created_at: str
     updated_at: str
+
+    @field_validator("kernel", mode="before")
+    @classmethod
+    def migrate_legacy_kernel(cls, value: str) -> str:
+        """Map retired ``chromium`` kernel IDs from older profiles/backups to ``chrome``."""
+        if value == "chromium":
+            return "chrome"
+        return value
 
     @field_validator("hardware_concurrency")
     @classmethod

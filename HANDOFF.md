@@ -1,6 +1,6 @@
 # ZenCloak HANDOFF
 
-最后更新：2026-12-02
+最后更新：2026-12-11
 
 > 本文档描述**当前真实状态**。核对方式见下方「如何确认现状」，不要凭本文档下结论。
 
@@ -23,14 +23,12 @@ git status --short                 # 期望无输出（工作树干净）
 git log --oneline -5
 ```
 
-## 当前状态（2026-12-02 实测）
+## 当前状态（2026-12-11 实测）
 
 | 项目 | 值 |
 |---|---|
 | 版本 | `0.7.0` |
-| 测试 | ✅ 422 passed（约 70 秒） |
-| 工作树 | 干净 |
-| HEAD | `586875c` |
+| 测试 | ✅ 434 passed（约 52 秒） |
 | 依赖 | cloakbrowser 0.3.31 / playwright 1.60.0 / fastapi 0.141.1 |
 
 ## 已完成
@@ -38,7 +36,7 @@ git log --oneline -5
 ### 客户端功能
 
 - 多指纹档案管理：指纹种子、时区、语言、屏幕、CPU 核数、设备内存、User-Agent
-- 可插拔内核（R2）：CloakBrowser（默认）/ Camoufox（实验）/ 原生 Chromium（保底）
+- 可插拔内核（R2）：CloakBrowser（默认）/ Camoufox（实验）/ Google Chrome（官方正式版，自动扫描本机 `chrome.exe`，缺省时置灰提示安装；隐藏 Playwright 自动化横幅与 `webdriver` 标记，保留原生硬件指纹与扩展支持，兼容旧 `chromium` 档案字段迁移）
 - 独立持久化 profile：cookie、登录态、历史数据按档案隔离
 - HTTP / SOCKS5 代理 + 内置 Mihomo（订阅、节点测速、出口 IP 检测）
 - 代理密码 DPAPI 加密落盘

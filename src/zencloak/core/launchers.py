@@ -3,9 +3,9 @@
 CloakBrowser stays the default; two extra kernels hedge the single-upstream
 risk:
 
-- ``chromium``: vanilla Playwright Chromium. No stealth patches at all - a
-  degraded continuity mode that keeps the product alive if CloakBrowser
-  disappears (same engine, so profile data directories stay compatible).
+- ``chrome``: official Google Chrome installed on the host OS. No hardware
+  fingerprint spoofing, but genuine Google binary, full DRM/codecs, latest
+  security updates, and free multi-profile isolation.
 - ``camoufox``: Firefox-based stealth fork (MPL-2.0). Optional dependency
   (``pip install "zencloak[camoufox]"`` + ``python -m camoufox fetch``).
   Experimental: upstream had a year-long maintenance gap.
@@ -15,11 +15,17 @@ context as a plain Playwright BrowserContext (open_url/probe/page ops all
 work across kernels).
 """
 
+import os
+import shutil
+import sys
+from pathlib import Path
 from typing import Any, Callable
 
-from pathlib import Path
-
 from .identifiers import require_id, resolve_within
+
+_CHROME_INSTALL_HINT = (
+    "未检测到本机 Google Chrome，请先安装官方 Chrome（https://www.google.com/chrome/）"
+)
 
 
 def _profile_dir(data_root: Any, profile: dict) -> Path:
@@ -36,7 +42,7 @@ def _profile_dir(data_root: Any, profile: dict) -> Path:
 KERNELS: list[dict[str, str]] = [
     {"id": "cloak", "label": "CloakBrowser（默认·Chromium stealth）", "stealth": "full"},
     {"id": "camoufox", "label": "Camoufox（实验性·Firefox stealth）", "stealth": "experimental"},
-    {"id": "chromium", "label": "标准 Chromium（无隐身·保底）", "stealth": "none"},
+    {"id": "chrome", "label": "Google Chrome（官方正式版）", "stealth": "native"},
 ]
 
 
@@ -54,7 +60,65 @@ def _installed(module: str) -> bool:
         return False
 
 
+def find_system_chrome() -> Path | None:
+    """Locate an installed official Google Chrome executable on the host OS."""
+    if "ZENCLOAK_CHROME_BINARY" in os.environ:
+        override = os.environ["ZENCLOAK_CHROME_BINARY"].strip()
+        if not override:
+            return None
+        candidate = Path(override)
+        return candidate if candidate.is_file() else None
+
+    candidates: list[Path] = []
+    if sys.platform == "win32":
+        candidates.extend(
+            [
+                Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+                Path(r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"),
+            ]
+        )
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        if local_app_data:
+            candidates.append(
+                Path(local_app_data) / "Google" / "Chrome" / "Application" / "chrome.exe"
+            )
+        which_chrome = shutil.which("chrome")
+        if which_chrome:
+            candidates.append(Path(which_chrome))
+    elif sys.platform == "darwin":
+        candidates.extend(
+            [
+                Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+                Path.home()
+                / "Applications"
+                / "Google Chrome.app"
+                / "Contents"
+                / "MacOS"
+                / "Google Chrome",
+            ]
+        )
+    else:
+        for name in ("google-chrome", "google-chrome-stable"):
+            which_chrome = shutil.which(name)
+            if which_chrome:
+                candidates.append(Path(which_chrome))
+
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def kernel_availability() -> dict[str, tuple[bool, str | None]]:
+    has_playwright = _installed("playwright")
+    chrome_bin = find_system_chrome()
+    if chrome_bin is None:
+        chrome_avail = (False, _CHROME_INSTALL_HINT)
+    elif not has_playwright:
+        chrome_avail = (False, "未安装 playwright")
+    else:
+        chrome_avail = (True, None)
+
     return {
         "cloak": (_installed("cloakbrowser"), None if _installed("cloakbrowser") else "未安装 cloakbrowser"),
         "camoufox": (
@@ -63,21 +127,29 @@ def kernel_availability() -> dict[str, tuple[bool, str | None]]:
             if _installed("camoufox")
             else "未安装：pip install \"zencloak[camoufox]\" 后执行 python -m camoufox fetch",
         ),
-        "chromium": (_installed("playwright"), None if _installed("playwright") else "未安装 playwright"),
+        "chrome": chrome_avail,
     }
 
 
-def _chromium_kwargs(
+def _chrome_kwargs(
     profile: dict,
     user_data_dir: str,
     proxy_server: str | None,
     cdp_port: int | None,
     ext_dir: str | None,
+    executable_path: str | None = None,
 ) -> dict:
     # Maximize into the real work area: the screen fingerprint (e.g. 1080)
     # disagrees with the actual desktop by the taskbar height, and the
     # persisted window placement then hides the page bottom behind it.
-    args = [f"--lang={profile['locale']}", "--start-maximized"]
+    args = [
+        f"--lang={profile['locale']}",
+        "--start-maximized",
+        "--hide-crash-restore-bubble",
+        "--test-type",
+        "--disable-blink-features=AutomationControlled",
+        "--enable-features=Translate",
+    ]
     if profile.get("user_agent"):
         args.append(f"--user-agent={profile['user_agent']}")
     if cdp_port:
@@ -89,10 +161,14 @@ def _chromium_kwargs(
         "user_data_dir": user_data_dir,
         "headless": False,
         "args": args,
+        "ignore_default_args": ["--enable-automation", "--disable-extensions"],
+        "no_viewport": True,
         "accept_downloads": True,
         "locale": profile["locale"],
         "timezone_id": profile["timezone"],
     }
+    if executable_path:
+        kwargs["executable_path"] = executable_path
     if proxy_server:
         kwargs["proxy"] = {"server": proxy_server}
     elif proxy:
@@ -107,21 +183,27 @@ def _chromium_kwargs(
     return kwargs
 
 
-def launch_chromium(
+def launch_chrome(
     profile: dict,
     data_root: Any,
     proxy_server: str | None,
     cdp_port: int | None,
     ext_dir: str | None = None,
 ) -> tuple[Any, Callable[[], None]]:
+    user_data_dir = str(_profile_dir(data_root, profile))
+    chrome_bin = find_system_chrome()
+    if chrome_bin is None:
+        raise RuntimeError(_CHROME_INSTALL_HINT)
+
     from playwright.sync_api import sync_playwright
 
-    kwargs = _chromium_kwargs(
+    kwargs = _chrome_kwargs(
         profile,
-        str(_profile_dir(data_root, profile)),
+        user_data_dir,
         proxy_server,
         cdp_port,
         ext_dir,
+        executable_path=str(chrome_bin),
     )
     pw = sync_playwright().start()
     try:
@@ -187,7 +269,8 @@ def launch_camoufox(
 
 ADAPTERS: dict[str, Callable[..., tuple[Any, Callable[[], None]]]] = {
     "camoufox": launch_camoufox,
-    "chromium": launch_chromium,
+    "chrome": launch_chrome,
+    "chromium": launch_chrome,
 }
 
 

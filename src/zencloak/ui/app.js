@@ -440,7 +440,7 @@ function renderForm() {
   $("startUrl").value = profile.start_url || "";
   $("notes").value = profile.notes || "";
   $("tags").value = (profile.tags || []).join(", ");
-  $("kernel").value = profile.kernel || "cloak";
+  $("kernel").value = profile.kernel === "chromium" ? "chrome" : (profile.kernel || "cloak");
   $("seed").value = profile.seed;
   $("timezone").value = profile.timezone;
   $("locale").value = profile.locale;

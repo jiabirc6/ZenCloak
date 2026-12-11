@@ -802,7 +802,7 @@ def test_disable_features_includes_native_occlusion(tmp_path):
     assert ",Translate" not in disable
 
 
-def test_kernel_chromium_routes_to_extra_adapter(tmp_path, monkeypatch):
+def test_kernel_chrome_routes_to_extra_adapter(tmp_path, monkeypatch):
     import zencloak.core.sessions as sessions_mod
 
     calls = []
@@ -816,15 +816,15 @@ def test_kernel_chromium_routes_to_extra_adapter(tmp_path, monkeypatch):
     monkeypatch.setattr(sessions_mod, "launch_extra_kernel", fake_launch)
     manager, contexts = _manager(tmp_path)
     profile = _profile()
-    profile["kernel"] = "chromium"
+    profile["kernel"] = "chrome"
     manager.launch(profile)
     _wait_status(manager, "aaaaaaaaaaaa", "running")
-    assert calls == [("chromium", manager._extension_dir(profile))]
+    assert calls == [("chrome", manager._extension_dir(profile))]
     # cloak 的注入 launcher 不应被使用
     assert contexts == []
     manager.stop("aaaaaaaaaaaa")
     _wait_status(manager, "aaaaaaaaaaaa", "stopped")
-    assert closer_calls == ["chromium"]
+    assert closer_calls == ["chrome"]
 
 
 def test_kernel_camoufox_skips_extension_dir(tmp_path, monkeypatch):
