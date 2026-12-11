@@ -204,7 +204,7 @@ def generate_runtime_config(
         "mixed-port": mixed_port,
         "allow-lan": False,
         "mode": mode,
-        "log-level": "silent",
+        "log-level": "info",
         "external-controller": f"127.0.0.1:{controller_port}",
         "secret": secret,
         "dns": {
@@ -274,7 +274,7 @@ class ProxyManager:
             )
 
             log_path = work_dir / "mihomo.log"
-            log_handle = log_path.open("a", encoding="utf-8")
+            log_handle = log_path.open("w", encoding="utf-8")
             try:
                 process = subprocess.Popen(
                     [
@@ -528,3 +528,51 @@ class ProxyManager:
                 return list(pool.map(probe, nodes))
         finally:
             self.stop(self.SPEEDTEST_ID)
+
+    @staticmethod
+    def _parse_traffic_line(line: str) -> dict[str, str] | None:
+        if " --> " not in line or " using " not in line:
+            return None
+        proto = "UDP" if "[UDP]" in line else "TCP"
+        _, _, after_arrow = line.partition(" --> ")
+        target, _, after_match = after_arrow.partition(" match ")
+        if not target:
+            target, _, after_match = after_arrow.partition(" using ")
+            rule_part = ""
+        else:
+            rule_part, _, after_using = after_match.partition(" using ")
+            after_match = after_using
+        outbound = after_match.strip().strip('"')
+        clean_target = target.strip().strip('"')
+        if not clean_target or not outbound:
+            return None
+        time_val = ""
+        if 'time="' in line:
+            _, _, rest = line.partition('time="')
+            time_val = rest.split('"', 1)[0]
+        return {
+            "time": time_val,
+            "proto": proto,
+            "target": clean_target,
+            "rule": rule_part.strip(),
+            "outbound": outbound,
+        }
+
+    def recent_traffic(self, profile_id: str, limit: int = 80) -> list[dict[str, str]]:
+        """Return recent outbound connection entries from the profile's mihomo.log."""
+        runtime_dir = self._runtime_dir(profile_id)
+        log_path = runtime_dir / "mihomo.log"
+        if not log_path.exists():
+            return []
+        try:
+            lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return []
+        entries: list[dict[str, str]] = []
+        for raw_line in reversed(lines[-500:]):
+            parsed = self._parse_traffic_line(raw_line)
+            if parsed is not None:
+                entries.append(parsed)
+                if len(entries) >= limit:
+                    break
+        return entries

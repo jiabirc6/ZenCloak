@@ -356,3 +356,23 @@ def test_generate_runtime_config_without_cn_direct_stays_global():
     )
     assert config["mode"] == "global"
     assert config["rules"] == ["MATCH,GLOBAL"]
+
+
+def test_recent_traffic_parses_mihomo_log(tmp_path):
+    from zencloak.core.mihomo import ProxyManager
+
+    manager = ProxyManager(tmp_path)
+    runtime_dir = tmp_path / "runtime" / "aaaaaaaaaaaa"
+    runtime_dir.mkdir(parents=True)
+    (runtime_dir / "mihomo.log").write_text(
+        'time="2026-12-11T15:00:00Z" level=info msg="[TCP] 127.0.0.1:50001 --> www.taobao.com:443 match DomainSuffix(taobao.com) using DIRECT"\n'
+        'time="2026-12-11T15:00:01Z" level=info msg="[UDP] 127.0.0.1:50002 --> api.openai.com:443 match Match using GLOBAL"\n',
+        encoding="utf-8",
+    )
+    items = manager.recent_traffic("aaaaaaaaaaaa", limit=10)
+    assert len(items) == 2
+    assert items[0]["target"] == "api.openai.com:443"
+    assert items[0]["proto"] == "UDP"
+    assert items[0]["outbound"] == "GLOBAL"
+    assert items[1]["target"] == "www.taobao.com:443"
+    assert items[1]["outbound"] == "DIRECT"

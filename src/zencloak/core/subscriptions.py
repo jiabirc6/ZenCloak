@@ -9,6 +9,7 @@ from typing import Any, Callable
 import yaml
 
 from .identifiers import require_id, resolve_within
+from .proxy_uri import is_proxy_uri_input, parse_proxy_uris
 
 REGION_KEYWORDS = (
     ("美国", "US"),
@@ -164,11 +165,27 @@ def import_subscription(
     name: str | None = None,
     fetch: Callable[[str], str] = _fetch_url,
 ) -> dict[str, Any]:
-    """Import a Clash/Mihomo YAML, expanding inline and provider nodes."""
+    """Import a Clash/Mihomo YAML or single/batch proxy URIs."""
     if isinstance(source, Path):
         text = Path(source).read_text(encoding="utf-8")
     else:
         text = source
+
+    if isinstance(text, str) and is_proxy_uri_input(text):
+        proxies = parse_proxy_uris(text)
+        yaml_text = yaml.safe_dump({"proxies": proxies}, allow_unicode=True, sort_keys=False)
+        sub_id = uuid.uuid4().hex[:12]
+        sub_dir = _sub_dir(data_root, sub_id)
+        sub_dir.mkdir(parents=True, exist_ok=True)
+        return _write_subscription(
+            sub_dir,
+            sub_id,
+            name or "自建节点池",
+            yaml_text,
+            proxies,
+            {"uri_import": f"ok: {len(proxies)}"},
+        )
+
     try:
         data = yaml.safe_load(text)
     except Exception as exc:
@@ -203,6 +220,13 @@ def refresh_subscription(
     text = source_path.read_text(encoding="utf-8")
     data = yaml.safe_load(text)
     existing = json.loads((sub_dir / "meta.json").read_text(encoding="utf-8"))
+    if isinstance(existing.get("providers"), dict) and "uri_import" in existing["providers"]:
+        existing["updated_at"] = _now_iso()
+        (sub_dir / "meta.json").write_text(
+            json.dumps(existing, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        return existing
     proxies = _inline_proxies(data)
     provider_proxies, provider_status = _expand_providers(
         data.get("proxy-providers") or {}, fetch

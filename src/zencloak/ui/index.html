@@ -347,6 +347,7 @@
                   <input id="proxyImportName" type="text" placeholder="名称（可选）" style="flex:0 0 150px">
                   <input id="proxyImportUrl" type="url" placeholder="https://example.com/config.yaml">
                   <button id="proxyImportBtn" class="btn" type="button">导入订阅</button>
+                  <button id="proxyImportUriBtn" class="btn" type="button" title="粘贴单行或多行代理分享链接">导入单链</button>
                 </div>
               </div>
               <div class="field full">
@@ -380,10 +381,15 @@
                 </div>
               </div>
               <div class="field full">
-                <button id="proxyTestBtn" class="btn" type="button" title="选了地区则测该地区全部节点，否则只测当前节点">
-                  <i data-lucide="gauge"></i>测速
-                </button>
-                <span id="proxyStatusText" class="muted"></span>
+                <div class="inline-row">
+                  <button id="proxyTestBtn" class="btn" type="button" title="选了地区则测该地区全部节点，否则只测当前节点">
+                    <i data-lucide="gauge"></i>测速
+                  </button>
+                  <button id="proxyTrafficBtn" class="btn" type="button" title="查看当前档案代理外联域名">
+                    <i data-lucide="radar"></i>外联日志
+                  </button>
+                  <span id="proxyStatusText" class="muted"></span>
+                </div>
               </div>
             </div>
             <div id="manualProxySection">
@@ -415,6 +421,15 @@
               <div class="field">
                 <label for="proxyPassword">密码</label>
                 <input id="proxyPassword" type="password" autocomplete="new-password">
+              </div>
+            </div>
+            <div class="field full">
+              <label for="proxyRotationUrl">代理换 IP 链接（可选，如家宽/动态住宅刷新接口）</label>
+              <div class="inline-row">
+                <input id="proxyRotationUrl" type="url" placeholder="https://api.provider.com/rotate?token=...">
+                <button id="proxyRotateBtn" class="btn" type="button" title="调用换 IP 接口并重测出口">
+                  <i data-lucide="refresh-ccw"></i>换 IP
+                </button>
               </div>
             </div>
           </div>
@@ -535,6 +550,41 @@
         </div>
       </section>
     </main>
+  </div>
+  <div id="proxyUriModal" class="modal-backdrop" hidden>
+    <div class="modal">
+      <div class="modal-head">
+        <h2>导入代理单链 / 节点池</h2>
+        <button id="proxyUriCloseBtn" class="btn" type="button"><i data-lucide="x"></i>关闭</button>
+      </div>
+      <div class="modal-body">
+        <div class="field full">
+          <label for="proxyUriName">节点池名称</label>
+          <input id="proxyUriName" type="text" placeholder="例如：自建节点池 / 日本家宽">
+        </div>
+        <div class="field full">
+          <label for="proxyUriText">分享链接（每行一条，支持 vless / vmess / trojan / ss / hy2 / tuic / socks5 / http）</label>
+          <textarea id="proxyUriText" rows="6" placeholder="美国住宅 | vless://...&#10;hy2://...#日本节点"></textarea>
+        </div>
+        <p class="modal-hint">导入后可直接在上方「订阅 / 节点池」中选择并测速，自动享受国内直连分流。</p>
+        <div class="modal-actions">
+          <button id="proxyUriRunBtn" class="btn primary" type="button"><i data-lucide="plus"></i>导入节点</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div id="proxyTrafficModal" class="modal-backdrop" hidden>
+    <div class="modal">
+      <div class="modal-head">
+        <h2>代理外联域名日志</h2>
+        <div class="inline-row">
+          <button id="proxyTrafficRefreshBtn" class="btn" type="button"><i data-lucide="refresh-cw"></i>刷新</button>
+          <button id="proxyTrafficCloseBtn" class="btn" type="button"><i data-lucide="x"></i>关闭</button>
+        </div>
+      </div>
+      <p class="modal-hint">显示最近经内置 Mihomo 转发的目标域名及命中策略（DIRECT 直连 / GLOBAL 走节点）。</p>
+      <div id="proxyTrafficList" class="health-list"></div>
+    </div>
   </div>
   <div id="healthModal" class="modal-backdrop" hidden>
     <div class="modal">

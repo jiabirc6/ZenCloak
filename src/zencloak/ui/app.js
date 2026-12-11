@@ -483,6 +483,7 @@ function renderForm() {
   $("proxyPort").value = proxy ? proxy.port : "";
   $("proxyUsername").value = proxy ? proxy.username || "" : "";
   $("proxyPassword").value = proxy ? proxy.password || "" : "";
+  $("proxyRotationUrl").value = profile.proxy_rotation_url || "";
   renderColorSwatches(profile.color || PALETTE[0]);
   setProxyEnabled(Boolean(proxy));
   formDirty = false;
@@ -521,10 +522,12 @@ function setProxyBuiltinEnabled(enabled) {
   $("manualProxySection").hidden = Boolean(enabled);
   $("proxyImportUrl").disabled = !enabled;
   $("proxyImportBtn").disabled = !enabled;
+  $("proxyImportUriBtn").disabled = !enabled;
   $("proxySubscription").disabled = !enabled;
   $("proxyRegion").disabled = !enabled;
   setNodeDisabled(!enabled);
   $("proxyTestBtn").disabled = !enabled;
+  $("proxyTrafficBtn").disabled = !enabled;
   $("proxyRefreshBtn").disabled = !enabled;
   $("proxyDeleteBtn").disabled = !enabled;
 }
@@ -693,6 +696,94 @@ async function importSubscription() {
     toast(`订阅已导入（${meta.nodes.length} 节点）`);
   } catch (error) {
     toast(error.message, true);
+  }
+}
+
+function openProxyUriModal() {
+  $("proxyUriName").value = $("proxyImportName").value.trim() || "自建节点池";
+  $("proxyUriText").value = "";
+  $("proxyUriModal").hidden = false;
+  $("proxyUriText").focus();
+}
+
+async function submitProxyUris() {
+  const source = $("proxyUriText").value.trim();
+  const name = $("proxyUriName").value.trim() || "自建节点池";
+  if (!source) {
+    toast("请先粘贴至少一条代理链接", true);
+    return;
+  }
+  const btn = $("proxyUriRunBtn");
+  btn.disabled = true;
+  try {
+    const meta = await api("/api/proxy/subscriptions/import", {
+      method: "POST",
+      body: JSON.stringify({ source, name }),
+    });
+    state.subscriptions.push(meta);
+    state.selectedSubscriptionId = meta.id;
+    $("proxyUriModal").hidden = true;
+    renderSubscriptionOptions();
+    await loadNodes(meta.id);
+    toast(`节点池已导入（${meta.nodes.length} 节点）`);
+  } catch (error) {
+    toast(error.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function openProxyTrafficModal() {
+  if (!state.selectedId) return;
+  $("proxyTrafficModal").hidden = false;
+  await loadProxyTraffic();
+}
+
+async function loadProxyTraffic() {
+  if (!state.selectedId) return;
+  const list = $("proxyTrafficList");
+  list.innerHTML = '<div class="health-item"><span class="health-title">读取外联记录中…</span></div>';
+  try {
+    const data = await api(`/api/sessions/${state.selectedId}/proxy/traffic?limit=80`);
+    const items = data.items || [];
+    if (!items.length) {
+      list.innerHTML =
+        '<div class="health-item"><span class="health-detail">暂无记录（请先启动内置代理档案并访问网页）</span></div>';
+      return;
+    }
+    list.innerHTML = items
+      .map(
+        (item) =>
+          `<div class="health-item">` +
+          `<span class="health-badge ${item.outbound === "DIRECT" ? "pass" : "warn"}">${escapeHtml(item.outbound)}</span>` +
+          `<span class="health-title">${escapeHtml(item.proto)} ${escapeHtml(item.target)}</span>` +
+          `<span class="health-detail">${escapeHtml(item.rule || "")}</span>` +
+          `</div>`
+      )
+      .join("");
+  } catch (error) {
+    list.innerHTML = `<div class="health-item"><span class="health-detail">${escapeHtml(error.message)}</span></div>`;
+  }
+}
+
+async function rotateProfileProxy() {
+  if (!state.selectedId) return;
+  if (formDirty) {
+    const saved = await saveProfile();
+    if (!saved) return;
+  }
+  const btn = $("proxyRotateBtn");
+  btn.disabled = true;
+  try {
+    const res = await api(`/api/profiles/${state.selectedId}/rotate-proxy`, { method: "POST" });
+    state.consistency = null;
+    state.consistencyKey = null;
+    toast(`换 IP 请求成功（HTTP ${res.status_code}）`);
+    updateConsistencyBanner();
+  } catch (error) {
+    toast(error.message, true);
+  } finally {
+    btn.disabled = false;
   }
 }
 
@@ -1060,6 +1151,7 @@ function readForm() {
     proxy_subscription_id: builtinProxy ? $("proxySubscription").value || null : null,
     proxy_region: builtinProxy ? $("proxyRegion").value || null : null,
     proxy_node: builtinProxy ? getNodeValue() || null : null,
+    proxy_rotation_url: $("proxyRotationUrl").value.trim() || null,
     proxy: proxyEnabled
       ? {
           type: $("proxyType").value,
@@ -1325,6 +1417,22 @@ async function permanentDeleteProfile(profileId) {
 
 async function launchProfile() {
   if (!state.selectedId) return;
+  if ($("proxyBuiltin").checked && !$("autoTimezone").checked) {
+    const nodeName = getNodeValue();
+    const node = state.nodes.find((item) => item.name === nodeName);
+    const region = node ? node.region : "";
+    const tz = $("timezone").value;
+    const cnRegions = new Set(["CN", "HK", "TW", "MO", "SG", "MY"]);
+    if (region && !cnRegions.has(region) && tz === "Asia/Shanghai") {
+      const autoFix = window.confirm(
+        `检测到所选节点为「${regionLabel(region)}」，但当前时区仍为 ${tz} 且未开启「跟随出口 IP 自动匹配时区」。\n\n点击「确定」开启自动时区对齐并启动，点击「取消」保持原设置继续启动。`
+      );
+      if (autoFix) {
+        $("autoTimezone").checked = true;
+        formDirty = true;
+      }
+    }
+  }
   if (formDirty) {
     const saved = await saveProfile();
     if (!saved) return;
@@ -1587,6 +1695,23 @@ function bindEvents() {
     setProxyBuiltinEnabled(event.target.checked);
   });
   $("proxyImportBtn").addEventListener("click", importSubscription);
+  $("proxyImportUriBtn").addEventListener("click", openProxyUriModal);
+  $("proxyUriCloseBtn").addEventListener("click", () => {
+    $("proxyUriModal").hidden = true;
+  });
+  $("proxyUriRunBtn").addEventListener("click", submitProxyUris);
+  $("proxyUriModal").addEventListener("click", (event) => {
+    if (event.target === event.currentTarget) $("proxyUriModal").hidden = true;
+  });
+  $("proxyTrafficBtn").addEventListener("click", openProxyTrafficModal);
+  $("proxyTrafficRefreshBtn").addEventListener("click", loadProxyTraffic);
+  $("proxyTrafficCloseBtn").addEventListener("click", () => {
+    $("proxyTrafficModal").hidden = true;
+  });
+  $("proxyTrafficModal").addEventListener("click", (event) => {
+    if (event.target === event.currentTarget) $("proxyTrafficModal").hidden = true;
+  });
+  $("proxyRotateBtn").addEventListener("click", rotateProfileProxy);
   $("proxyRenameBtn").addEventListener("click", renameSubscription);
   $("proxySubscription").addEventListener("change", (event) => {
     state.selectedSubscriptionId = event.target.value;
@@ -1644,6 +1769,8 @@ function bindEvents() {
     if (event.key === "Escape" && !$("moreMenu").hidden) closeMoreMenu();
     if (event.key === "Escape" && !$("backupModal").hidden) $("backupModal").hidden = true;
     if (event.key === "Escape" && !$("restoreModal").hidden) $("restoreModal").hidden = true;
+    if (event.key === "Escape" && !$("proxyUriModal").hidden) $("proxyUriModal").hidden = true;
+    if (event.key === "Escape" && !$("proxyTrafficModal").hidden) $("proxyTrafficModal").hidden = true;
   });
 
   for (const tab of document.querySelectorAll(".tab")) {

@@ -152,3 +152,22 @@ def test_read_paths_reject_bad_id_like_delete(tmp_path):
     for fn in (get_subscription, load_nodes, refresh_subscription):
         with pytest.raises(ValueError, match="订阅 ID"):
             fn(tmp_path, bad)
+
+
+def test_import_and_refresh_proxy_uri_pool(tmp_path):
+    from zencloak.core.subscriptions import load_nodes, refresh_subscription
+
+    uri_text = (
+        "美国住宅 | socks5://user:pass@1.2.3.4:1080\n"
+        "hy2://pw@5.6.7.8:443?sni=bing.com#日本节点\n"
+    )
+    meta = import_subscription(uri_text, tmp_path, name="自建节点")
+    assert meta["name"] == "自建节点"
+    assert [n["name"] for n in meta["nodes"]] == ["美国住宅", "日本节点"]
+    assert [n["region"] for n in meta["nodes"]] == ["US", "JP"]
+    nodes = load_nodes(tmp_path, meta["id"])
+    assert nodes[0]["type"] == "socks5"
+    assert nodes[1]["type"] == "hysteria2"
+
+    refreshed = refresh_subscription(tmp_path, meta["id"])
+    assert [n["name"] for n in refreshed["nodes"]] == ["美国住宅", "日本节点"]

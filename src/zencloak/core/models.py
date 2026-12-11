@@ -19,6 +19,7 @@ from .fingerprint import (
     SUPPORTED_SCREENS,
 )
 from .identifiers import ID_PATTERN
+from .proxy_uri import validate_rotation_url
 
 _SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
 _LOCAL_HOSTS = {"localhost", "127.0.0.1"}
@@ -82,6 +83,7 @@ class Profile(BaseModel):
     proxy_subscription_id: str | None = None
     proxy_region: str | None = None
     proxy_node: str | None = None
+    proxy_rotation_url: str | None = None
     # Built-in mihomo runs in rule mode: mainland domains and private ranges
     # go DIRECT (operating mainland sites from a US exit is slow and a
     # risk-control signal), everything else rides the selected node. Turn
@@ -109,6 +111,11 @@ class Profile(BaseModel):
     headless: bool = False
     created_at: str
     updated_at: str
+
+    @field_validator("proxy_rotation_url")
+    @classmethod
+    def check_rotation_url(cls, value: str | None) -> str | None:
+        return validate_rotation_url(value)
 
     @field_validator("kernel", mode="before")
     @classmethod

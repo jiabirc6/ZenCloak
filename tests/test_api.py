@@ -1094,3 +1094,63 @@ def test_extension_endpoints_require_existing_profile(client):
     api_client, _, _ = client
     response = api_client.get("/api/profiles/doesnotexist/extensions")
     assert response.status_code == 404
+
+
+def test_rotate_proxy_and_traffic_endpoints(monkeypatch, tmp_path):
+    import io
+    import urllib.request
+    from fastapi.testclient import TestClient
+    from zencloak.api import create_app
+    from zencloak.core.mihomo import ProxyManager
+    from zencloak.core.profiles import ProfileStore
+
+    store = ProfileStore(tmp_path)
+    api_client = TestClient(
+        create_app(store, FakeSessions(), api_token="test-token", proxy_manager=ProxyManager(tmp_path)),
+        headers={"Authorization": "Bearer test-token"},
+    )
+    profile = store.create_profile(_draft("家宽测试"))
+
+    # Missing rotation URL returns 400
+    assert api_client.post(f"/api/profiles/{profile['id']}/rotate-proxy").status_code == 400
+
+    # SSRF URL rejected at validation
+    bad_save = api_client.put(
+        f"/api/profiles/{profile['id']}",
+        json={**profile, "proxy_rotation_url": "http://127.0.0.1:8080/rotate"},
+    )
+    assert bad_save.status_code == 400
+
+    updated = api_client.put(
+        f"/api/profiles/{profile['id']}",
+        json={**profile, "proxy_rotation_url": "https://api.example.com/rotate?k=1"},
+    )
+    assert updated.status_code == 200
+
+    class FakeResp(io.BytesIO):
+        status = 200
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+    class FakeOpener:
+        def open(self, req, timeout=15):
+            assert req.full_url == "https://api.example.com/rotate?k=1"
+            return FakeResp(b'{"ip":"1.2.3.4"}')
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *a, **k: FakeOpener())
+    rot = api_client.post(f"/api/profiles/{profile['id']}/rotate-proxy")
+    assert rot.status_code == 200
+    assert rot.json()["ok"] is True
+    assert "1.2.3.4" in rot.json()["preview"]
+
+    runtime_dir = tmp_path / "runtime" / profile["id"]
+    runtime_dir.mkdir(parents=True)
+    (runtime_dir / "mihomo.log").write_text(
+        'time="2026-12-11T15:00:00Z" level=info msg="[TCP] 127.0.0.1:1 --> x.com:443 match Match using GLOBAL"\n',
+        encoding="utf-8",
+    )
+    traffic = api_client.get(f"/api/sessions/{profile['id']}/proxy/traffic")
+    assert traffic.status_code == 200
+    assert traffic.json()["items"][0]["target"] == "x.com:443"

@@ -35,6 +35,7 @@ from zencloak.core.launchers import KERNELS, kernel_availability
 from zencloak.core.mihomo import MihomoError, ProxyManager
 from zencloak.core.models import normalize_start_url
 from zencloak.core.profiles import ProfileStore
+from zencloak.core.proxy_uri import validate_rotation_url
 from zencloak.core.sessions import SessionError, SessionManager
 from zencloak.core.shutdown import spawn_hard_exit
 from zencloak.core.subscriptions import (
@@ -790,6 +791,41 @@ def create_app(
             except Exception:  # noqa: BLE001 - exit IP is best effort
                 status["exit_ip"] = None
         return status
+
+    @app.get("/api/sessions/{profile_id}/proxy/traffic")
+    def session_proxy_traffic(profile_id: str, limit: int = 80) -> dict:
+        profile_or_404(profile_id)
+        manager = require_proxy_manager()
+        safe_limit = max(1, min(int(limit), 200))
+        return {"items": manager.recent_traffic(profile_id, limit=safe_limit)}
+
+    @app.post("/api/profiles/{profile_id}/rotate-proxy")
+    def rotate_profile_proxy(profile_id: str) -> dict:
+        profile = profile_or_404(profile_id)
+        raw_url = profile.get("proxy_rotation_url")
+        try:
+            url = validate_rotation_url(raw_url)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not url:
+            raise HTTPException(status_code=400, detail="请先配置换 IP 链接")
+
+        class _SafeRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                validate_rotation_url(newurl)
+                return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+        opener = urllib.request.build_opener(_SafeRedirect)
+        request = urllib.request.Request(url, headers={"User-Agent": "ZenCloak/1.0"})
+        try:
+            with opener.open(request, timeout=15) as response:
+                status_code = getattr(response, "status", 200)
+                preview = response.read(512).decode("utf-8", "replace").strip()
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - upstream error surfaced to UI
+            raise HTTPException(status_code=502, detail=f"换 IP 请求失败: {exc}") from exc
+        return {"ok": True, "status_code": status_code, "preview": preview[:200]}
 
     def _consistency_report(profile: dict) -> dict:
         """Resolve the egress geo through the profile's proxy and compare."""
