@@ -58,7 +58,7 @@ def create_app(
     api_token: str | None = None,
     proxy_manager: ProxyManager | None = None,
 ) -> FastAPI:
-    app = FastAPI(title="ZenCloak", version="0.7.0")
+    app = FastAPI(title="ZenCloak", version="0.8.0")
     app.state.store = store
     app.state.sessions = sessions
     app.state.proxy_manager = proxy_manager

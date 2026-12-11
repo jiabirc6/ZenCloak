@@ -10,6 +10,12 @@ ZenCloak manages multiple browser identities through "profiles": every profile o
 
 ## 📦 Release highlights
 
+**v0.8.0**
+- Official Google Chrome kernel (`chrome`) replacing vanilla Playwright Chromium: hides automation infobar & `navigator.webdriver`, preserves native DRM/codecs/updates & extensions, and auto-migrates legacy `chromium` profiles
+- Fail-closed proxy hardening: injects `--disable-quic`, `--host-resolver-rules`, and double-locks WebRTC non-proxied UDP in `Preferences`, plus memory-saver caps and one-click cache cleanup preserving logins
+- Multi-protocol proxy URI pool import (`vless`, `vmess`, `trojan`, `ss`, `hy2`, `tuic`, `socks5`, `http`), SSRF-safe proxy IP rotation URL, live Mihomo outbound domain viewer, and pre-launch timezone mismatch guard
+- Multi-profile productivity: favorite profile pinning, per-profile live RAM usage (MB), window locate, and multi-window tiling (`grid`, `split-grid`, `maximize`)
+
 **v0.7.0**
 - AI browser automation upgrade: MCP `snapshot_page` (ARIA tree), `act_page` (batched steps), and background `open_url` without stealing focus
 - Single-instance window wake-up on relaunch & tray default click to show

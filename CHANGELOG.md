@@ -1,5 +1,28 @@
 # ZenCloak 更新日志
 
+## v0.8.0（2026-12-11）
+
+本轮主线：官方 Google Chrome 正式版内核接入 + Fail-Closed 防泄漏加固 + 多协议单链节点池与多开窗口管理全面升级（458 项测试通过）。
+
+### 新增功能
+
+- **官方 Google Chrome 内核替换标准 Chromium（`chrome`）**：
+  - 自动探测本机官方 Chrome 安装路径，缺省时置灰并给出官方安装指引；兼容历史 `chromium` 档案字段自动迁移
+  - 隐藏 Playwright 自动化提示横幅与 `navigator.webdriver` 标记，放行每档案扩展与 `no_viewport` 原生全屏视口
+- **Fail-Closed 代理防泄漏与原生偏好硬化（`chromium_hardening.py`）**：
+  - 启用代理时强制注入 `--disable-quic`、`--force-webrtc-ip-handling-policy=disable_non_proxied_udp`、`--host-resolver-rules`（禁用本地 DNS 偷跑），并双写 `Default/Preferences` WebRTC 策略
+  - 同步写入 `--accept-lang`、`Default/Preferences`（`intl.accept_languages`、`profile.name` 头像标识）与首次 `Local State`（`os_password_blank: false`）
+  - 默认附加零指纹副作用省内存参数（`MemorySaver` / `--renderer-process-limit=4` / 磁盘缓存上限），并在「更多」菜单新增 **「清理缓存（保留登录态）」**
+- **代理生态增强（`proxy_uri.py`）**：
+  - 支持粘贴单行或多行分享链接导入为内置 Mihomo 节点池（`vless://` 含 Reality、`vmess://`、`trojan://`、`ss://`、`hy2://`、`tuic://`、`socks5://`、`http://`）
+  - 新增档案 **「换 IP」回调链接**（`proxy_rotation_url`，含内网/回环 SSRF 拦截与跳转校验）
+  - 新增 **「外联日志」** 弹窗实时查看 Mihomo 转发域名与 `DIRECT`/`GLOBAL` 规则命中；启动前检测跨区节点与默认时区冲突并提示一键对齐
+- **多开效率与桌面管理**：
+  - 侧栏支持 **常用档案星标置顶（★）** 与 **每档案实时内存占用（MB）** 展示
+  - 工具栏新增 **「定位」** 唤醒前置窗口；「更多」菜单新增 **「网格平铺窗口」**、**「左控右窗平铺」**（含 Windows 7px DWM 边框补偿）与 **「全部窗口最大化」**
+
+---
+
 ## v0.7.0（2026-12-02）
 
 自 v0.4.0 以来的 48 个提交。本轮主线：AI 浏览器交互能力跃升（ARIA 快照 + 批量交互 + 后台无感打开）+ 扩展管理与国内直连分流 + 桌面体验与稳定性全面打磨。

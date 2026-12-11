@@ -10,7 +10,7 @@ ZenCloak 是一个基于 CloakBrowser stealth Chromium 的个人指纹浏览器�
 当前处于「可分发、可安装、可维护」阶段，主线是外部评审整改（`docs/REMEDIATION.md`）。
 
 仓库：https://github.com/jiabirc6/ZenCloak
-版本：`0.7.0`
+版本：`0.8.0`
 
 > **开发收尾约定（所有 AI 会话适用）**：完成开发后须 ① 刷新本文件「当前状态 / 已完成 / 未完成」并随代码提交推送 ② 在 Obsidian `E:\obsidian\J-zencloak项目\开发日志.md` 追加本次开发记录（日期 / HEAD / 完成内容 / 测试状态）。
 
@@ -27,7 +27,7 @@ git log --oneline -5
 
 | 项目 | 值 |
 |---|---|
-| 版本 | `0.7.0` |
+| 版本 | `0.8.0` |
 | 测试 | ✅ 458 passed（约 50 秒） |
 | 依赖 | cloakbrowser 0.3.31 / playwright 1.60.0 / fastapi 0.141.1 |
 
