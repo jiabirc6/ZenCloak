@@ -401,7 +401,7 @@ textarea {
 
 .profile-item {
   display: grid;
-  grid-template-columns: 18px 12px minmax(0, 1fr) 12px;
+  grid-template-columns: 18px 12px minmax(0, 1fr) 20px 12px;
   align-items: center;
   gap: 8px;
   width: 100%;
@@ -487,6 +487,31 @@ textarea {
 
 .pstatus.stopped {
   background: var(--sd-dot-idle);
+}
+
+.fav-btn {
+  border: 0;
+  padding: 0;
+  width: 20px;
+  height: 20px;
+  background: transparent;
+  color: var(--sd-muted);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: center;
+  cursor: pointer;
+  border-radius: 4px;
+  opacity: 0.45;
+  transition: opacity 0.12s ease, color 0.12s ease;
+}
+
+.profile-item:hover .fav-btn,
+.fav-btn.active {
+  opacity: 1;
+}
+
+.fav-btn.active {
+  color: #f59e0b;
 }
 
 /* ===== Sidebar foot ===== */

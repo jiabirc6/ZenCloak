@@ -74,6 +74,17 @@ class FakeSessions:
             raise SessionError("档案未运行")
         self.opened.append((profile_id, url, background))
         return {**self.status(profile_id), "opened": True, "page_index": 1}
+
+    def locate(self, profile_id):
+        if self.sessions.get(profile_id, {}).get("status") != "running":
+            raise SessionError("档案未运行")
+        return {"ok": True}
+
+    def arrange_windows(self, mode: str = "grid"):
+        if mode not in {"grid", "split-grid", "maximize"}:
+            raise SessionError(f"不支持的排布模式: {mode}")
+        running = [pid for pid, s in self.sessions.items() if s.get("status") == "running"]
+        return {"arranged": len(running), "mode": mode}
     def run_page_op(self, profile_id, op, index=None, max_chars=None, path=None, timeout=30.0, **kwargs):
         if self.sessions.get(profile_id, {}).get("status") != "running":
             raise SessionError("档案未运行")
@@ -1154,3 +1165,30 @@ def test_rotate_proxy_and_traffic_endpoints(monkeypatch, tmp_path):
     traffic = api_client.get(f"/api/sessions/{profile['id']}/proxy/traffic")
     assert traffic.status_code == 200
     assert traffic.json()["items"][0]["target"] == "x.com:443"
+
+
+def test_favorite_locate_arrange_and_metrics_endpoints(client):
+    api_client, store, sessions = client
+    profile = store.create_profile(_draft("置顶测试"))
+    assert profile["favorite"] is False
+
+    updated = api_client.put(
+        f"/api/profiles/{profile['id']}",
+        json={**profile, "favorite": True},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["favorite"] is True
+
+    # Locate requires running session
+    assert api_client.post(f"/api/sessions/{profile['id']}/locate").status_code == 409
+
+    sessions.launch(profile)
+    assert api_client.post(f"/api/sessions/{profile['id']}/locate").json() == {"ok": True}
+    arranged = api_client.post("/api/sessions/arrange", json={"mode": "split-grid"})
+    assert arranged.status_code == 200
+    assert arranged.json() == {"arranged": 1, "mode": "split-grid"}
+    assert api_client.post("/api/sessions/arrange", json={"mode": "bad"}).status_code == 400
+
+    metrics = api_client.get("/api/sessions/metrics")
+    assert metrics.status_code == 200
+    assert "metrics" in metrics.json()

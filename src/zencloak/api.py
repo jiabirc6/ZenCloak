@@ -38,6 +38,7 @@ from zencloak.core.profiles import ProfileStore
 from zencloak.core.proxy_uri import validate_rotation_url
 from zencloak.core.sessions import SessionError, SessionManager
 from zencloak.core.shutdown import spawn_hard_exit
+from zencloak.core.window import collect_profile_memory
 from zencloak.core.subscriptions import (
     delete_subscription,
     get_subscription,
@@ -568,6 +569,32 @@ def create_app(
     def stop_session(profile_id: str, clear_cache: bool = False) -> dict:
         profile_or_404(profile_id)
         return sessions.stop(profile_id, clear_cache=clear_cache)
+
+    @app.get("/api/sessions/metrics")
+    def sessions_metrics() -> dict:
+        data_root = getattr(sessions, "data_root", None)
+        if not data_root:
+            return {"metrics": {}}
+        try:
+            return {"metrics": collect_profile_memory(Path(data_root))}
+        except Exception:  # noqa: BLE001 - best-effort telemetry
+            return {"metrics": {}}
+
+    @app.post("/api/sessions/{profile_id}/locate")
+    def locate_session(profile_id: str) -> dict:
+        profile_or_404(profile_id)
+        try:
+            return sessions.locate(profile_id)
+        except SessionError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/sessions/arrange")
+    def arrange_session_windows(payload: dict[str, Any] | None = None) -> dict:
+        mode = str((payload or {}).get("mode") or "grid")
+        try:
+            return sessions.arrange_windows(mode)
+        except SessionError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/sessions/batch-launch")
     def batch_launch(payload: dict[str, Any]) -> list[dict]:

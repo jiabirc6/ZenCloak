@@ -28,7 +28,7 @@ from .health import PROBE_JS
 from .launchers import launch_extra_kernel
 from .proxy_runtime import allocate_ports
 from .voices import build_voices_init_script
-from .window import maximize_profile_window
+from .window import compute_tile_bounds, get_work_area, maximize_profile_window
 
 
 class SessionError(RuntimeError):
@@ -242,14 +242,15 @@ class SessionManager:
         path: str | None = None,
         steps: list[dict[str, Any]] | None = None,
         return_snapshot: bool = True,
+        bounds: dict[str, Any] | None = None,
         timeout: float = 30.0,
     ) -> dict:
-        """Run a page operation (list/read/screenshot/snapshot/act) in the session thread.
+        """Run a page operation (list/read/screenshot/snapshot/act/locate/set_bounds) in the session thread.
 
         Same threading constraint as run_probe: the session loop owns the
         Playwright context, so operations go through the work queue.
         """
-        if op not in {"list", "read", "screenshot", "snapshot", "act"}:
+        if op not in {"list", "read", "screenshot", "snapshot", "act", "locate", "set_bounds"}:
             raise SessionError(f"未知页面操作: {op}")
         with self._lock:
             session = self._sessions.get(profile_id)
@@ -263,6 +264,7 @@ class SessionManager:
                 "path": path,
                 "steps": steps,
                 "return_snapshot": return_snapshot,
+                "bounds": bounds,
                 "event": threading.Event(),
                 "result": None,
             }
@@ -498,6 +500,57 @@ class SessionManager:
                 session = self._sessions.get(profile_id)
                 return self._snapshot(session, profile_id)
             return [self._snapshot(s, s["profile_id"]) for s in self._sessions.values()]
+
+    def locate(self, profile_id: str) -> dict:
+        """Bring the running profile browser window to the foreground."""
+        return self.run_page_op(profile_id, "locate", index=0, timeout=10.0)
+
+    def arrange_windows(self, mode: str = "grid") -> dict:
+        """Tile or maximize all currently running profile browser windows."""
+        if mode not in {"grid", "split-grid", "maximize"}:
+            raise SessionError(f"不支持的排布模式: {mode}")
+        with self._lock:
+            running_ids = [
+                pid
+                for pid, sess in self._sessions.items()
+                if sess.get("status") == "running"
+            ]
+        if not running_ids:
+            return {"arranged": 0, "mode": mode}
+
+        if mode == "maximize":
+            arranged = 0
+            for pid in running_ids:
+                try:
+                    res = self.run_page_op(
+                        pid,
+                        "set_bounds",
+                        index=0,
+                        bounds={"windowState": "maximized"},
+                        timeout=10.0,
+                    )
+                    if res.get("ok"):
+                        arranged += 1
+                except SessionError:
+                    continue
+            return {"arranged": arranged, "mode": mode}
+
+        bounds_list = compute_tile_bounds(len(running_ids), get_work_area(), mode=mode)
+        arranged = 0
+        for pid, bounds in zip(running_ids, bounds_list):
+            try:
+                res = self.run_page_op(
+                    pid,
+                    "set_bounds",
+                    index=0,
+                    bounds={"windowState": "normal", **bounds},
+                    timeout=10.0,
+                )
+                if res.get("ok"):
+                    arranged += 1
+            except SessionError:
+                continue
+        return {"arranged": arranged, "mode": mode}
 
     def _snapshot(self, session: dict[str, Any] | None, profile_id: str) -> dict:
         if session is None:
@@ -827,6 +880,26 @@ class SessionManager:
                     return_snapshot=bool(item.get("return_snapshot", True)),
                     max_chars=item["max_chars"] or 12000,
                 )
+            if op == "locate":
+                page.bring_to_front()
+                return {"ok": True}
+            if op == "set_bounds":
+                bounds = item.get("bounds") or {}
+                if not hasattr(context, "new_cdp_session"):
+                    return {"ok": False}
+                cdp = context.new_cdp_session(page)
+                try:
+                    info = cdp.send("Browser.getWindowForTarget")
+                    window_id = info.get("windowId") if isinstance(info, dict) else None
+                    if window_id is not None:
+                        cdp.send(
+                            "Browser.setWindowBounds",
+                            {"windowId": window_id, "bounds": bounds},
+                        )
+                        return {"ok": True}
+                finally:
+                    cdp.detach()
+                return {"ok": False}
             # op == "screenshot"
             if not item["path"]:
                 raise SessionError("缺少截图保存路径")

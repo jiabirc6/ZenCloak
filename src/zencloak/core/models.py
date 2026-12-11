@@ -63,6 +63,7 @@ class Profile(BaseModel):
     name: str = Field(min_length=1, max_length=32)
     color: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
     notes: str = ""
+    favorite: bool = False
     # Free-form labels for grouping and filtering the list. Kept as plain
     # strings rather than IDs: there is no tag registry to keep in sync, and a
     # tag that no profile carries simply stops existing.

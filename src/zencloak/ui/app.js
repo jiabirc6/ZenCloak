@@ -19,6 +19,7 @@ const STATUS_TEXT = {
 const state = {
   profiles: [],
   sessions: [],
+  metrics: {},
   subscriptions: [],
   nodes: [],
   nodeLatency: {},
@@ -278,17 +279,32 @@ function renderProfileList() {
     item.type = "button";
     item.dataset.profileId = profile.id;
     const status = statusOf(profile.id);
+    const mem = state.metrics[profile.id];
+    const memText = status.status === "running" && mem ? ` · ${mem.memory_mb} MB` : "";
     const tags = (profile.tags || [])
       .map((tag) => `<span class="ptag">${escapeHtml(tag)}</span>`)
       .join("");
     item.innerHTML = `
       <input type="checkbox" class="profile-check" data-profile-id="${profile.id}" aria-label="选择档案">
       <span class="pcolor" style="background:${profile.color}"></span>
-      <span class="pname"><span class="pindex">${numBadge}</span>${escapeHtml(profile.name)}<small>指纹 ${profile.seed}</small>${
+      <span class="pname"><span class="pindex">${numBadge}</span>${escapeHtml(profile.name)}<small class="pmeta">指纹 ${profile.seed}${memText}</small>${
         tags ? `<span class="ptags">${tags}</span>` : ""
       }</span>
+      <span role="button" tabindex="0" class="fav-btn${profile.favorite ? " active" : ""}" title="${profile.favorite ? "取消常用置顶" : "设为常用置顶"}" aria-label="常用置顶">${profile.favorite ? "★" : "☆"}</span>
       <span class="pstatus ${status.status}"></span>
     `;
+    const favBtn = item.querySelector(".fav-btn");
+    favBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      toggleFavorite(profile.id);
+    });
+    favBtn.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        event.stopPropagation();
+        toggleFavorite(profile.id);
+      }
+    });
     const check = item.querySelector(".profile-check");
     check.checked = state.selectedIds.has(profile.id);
     check.addEventListener("click", (event) => event.stopPropagation());
@@ -318,7 +334,7 @@ function renderProfileList() {
 function visibleProfiles() {
   const needle = (state.search || "").trim().toLowerCase();
   const tags = state.activeTags || new Set();
-  return state.profiles.filter((profile) => {
+  const filtered = state.profiles.filter((profile) => {
     if (tags.size) {
       const own = new Set((profile.tags || []).map((t) => t.toLowerCase()));
       for (const wanted of tags) {
@@ -336,6 +352,7 @@ function visibleProfiles() {
       .toLowerCase();
     return haystack.includes(needle);
   });
+  return filtered.sort((a, b) => Number(Boolean(b.favorite)) - Number(Boolean(a.favorite)));
 }
 
 /** Every tag in use, so the filter bar can offer them without a tag registry. */
@@ -384,6 +401,13 @@ function updateProfileStatuses() {
     const status = statusOf(profileId);
     const dot = item.querySelector(".pstatus");
     if (dot) dot.className = "pstatus " + status.status;
+    const meta = item.querySelector(".pmeta");
+    if (meta) {
+      const profile = state.profiles.find((p) => p.id === profileId);
+      const mem = state.metrics[profileId];
+      const memText = status.status === "running" && mem ? ` · ${mem.memory_mb} MB` : "";
+      if (profile) meta.textContent = `指纹 ${profile.seed}${memText}`;
+    }
   }
 }
 
@@ -425,6 +449,7 @@ function renderForm() {
   $("saveBtn").disabled = !hasProfile;
   $("launchBtn").disabled = !hasProfile;
   $("deleteBtn").disabled = !hasProfile;
+  $("locateBtn").disabled = true;
   $("stopBtn").disabled = true;
   $("duplicateBtn").disabled = !hasProfile;
   $("exportBtn").disabled = !hasProfile;
@@ -940,6 +965,17 @@ async function loadSessions() {
   } catch (error) {
     return;
   }
+  const hasRunning = state.sessions.some((s) => s.status === "running");
+  if (hasRunning) {
+    try {
+      const res = await api("/api/sessions/metrics");
+      state.metrics = res.metrics || {};
+    } catch (error) {
+      state.metrics = {};
+    }
+  } else {
+    state.metrics = {};
+  }
   updateProfileStatuses();
   renderSessionControls();
 }
@@ -964,9 +1000,16 @@ function renderSessionControls() {
   }
   const running = session.status === "running" || session.status === "launching";
   $("launchBtn").disabled = running;
+  $("locateBtn").disabled = session.status !== "running";
   $("stopBtn").disabled = !running;
   $("deleteBtn").disabled = Boolean(running);
   $("healthBtn").disabled = session.status !== "running";
+  if (session.status === "running") {
+    const mem = state.metrics[state.selectedId];
+    if (mem && session.started_at) {
+      $("statusTime").textContent = `启动于 ${formatTime(session.started_at)} · 内存 ${mem.memory_mb} MB`;
+    }
+  }
   updateConsistencyBanner();
 }
 
@@ -1131,10 +1174,12 @@ function readForm() {
   const screen = $("screen").value.split("x").map(Number);
   const proxyEnabled = $("proxyEnabled").checked;
   const builtinProxy = $("proxyBuiltin").checked;
+  const current = state.profiles.find((p) => p.id === state.selectedId);
   return {
     name: $("name").value.trim() || "未命名档案",
     color: state.selectedColor,
     notes: $("notes").value,
+    favorite: Boolean(current && current.favorite),
     tags: parseTagInput($("tags").value),
     kernel: $("kernel").value,
     seed: Number($("seed").value),
@@ -1470,6 +1515,45 @@ async function clearProfileCache() {
   }
 }
 
+async function toggleFavorite(profileId) {
+  const profile = state.profiles.find((p) => p.id === profileId);
+  if (!profile) return;
+  try {
+    const updated = await api(`/api/profiles/${profileId}`, {
+      method: "PUT",
+      body: JSON.stringify({ ...profile, favorite: !profile.favorite }),
+    });
+    const idx = state.profiles.findIndex((p) => p.id === profileId);
+    if (idx >= 0) state.profiles[idx] = updated;
+    renderProfileList();
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
+async function locateProfile() {
+  if (!state.selectedId) return;
+  try {
+    await api(`/api/sessions/${state.selectedId}/locate`, { method: "POST" });
+    toast("已唤醒窗口");
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
+async function arrangeWindows(mode) {
+  closeMoreMenu();
+  try {
+    const res = await api("/api/sessions/arrange", {
+      method: "POST",
+      body: JSON.stringify({ mode }),
+    });
+    toast(res.arranged ? `已排布 ${res.arranged} 个窗口` : "当前没有运行中的窗口");
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
 async function openDetectUrl(url) {
   if (!state.selectedId) return;
   const session = statusOf(state.selectedId);
@@ -1648,7 +1732,11 @@ function bindEvents() {
   $("newProfileBtn").addEventListener("click", createProfile);
   $("saveBtn").addEventListener("click", saveProfile);
   $("launchBtn").addEventListener("click", launchProfile);
+  $("locateBtn").addEventListener("click", locateProfile);
   $("stopBtn").addEventListener("click", stopProfile);
+  $("arrangeGridBtn").addEventListener("click", () => arrangeWindows("grid"));
+  $("arrangeSplitBtn").addEventListener("click", () => arrangeWindows("split-grid"));
+  $("arrangeMaxBtn").addEventListener("click", () => arrangeWindows("maximize"));
   $("deleteBtn").addEventListener("click", deleteProfile);
   $("duplicateBtn").addEventListener("click", duplicateProfile);
   $("exportBtn").addEventListener("click", exportProfile);

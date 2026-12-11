@@ -88,6 +88,7 @@
           </div>
         </div>
         <div class="toolbar-actions">
+          <button id="locateBtn" class="btn" title="唤起并置顶当前档案浏览器窗口" disabled><i data-lucide="crosshair"></i>定位</button>
           <button id="stopBtn" class="btn" title="停止当前档案" disabled><i data-lucide="square"></i>停止</button>
           <button id="launchBtn" class="btn primary" title="启动当前档案"><i data-lucide="play"></i>启动</button>
           <button id="saveBtn" class="btn dark" title="保存当前档案"><i data-lucide="save"></i>保存</button>
@@ -104,6 +105,10 @@
               <div class="menu-sep"></div>
               <button id="batchLaunchBtn" class="menu-item" role="menuitem" disabled><i data-lucide="play"></i>批量启动所选</button>
               <button id="batchStopBtn" class="menu-item" role="menuitem" disabled><i data-lucide="square"></i>批量停止所选</button>
+              <div class="menu-sep"></div>
+              <button id="arrangeGridBtn" class="menu-item" role="menuitem"><i data-lucide="layout-grid"></i>网格平铺窗口</button>
+              <button id="arrangeSplitBtn" class="menu-item" role="menuitem"><i data-lucide="columns-2"></i>左控右窗平铺</button>
+              <button id="arrangeMaxBtn" class="menu-item" role="menuitem"><i data-lucide="maximize-2"></i>全部窗口最大化</button>
               <div class="menu-sep"></div>
               <button id="deleteBtn" class="menu-item danger" role="menuitem"><i data-lucide="trash-2"></i>删除档案</button>
             </div>
