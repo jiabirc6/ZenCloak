@@ -771,33 +771,35 @@
         </aside>
 
         <div class="ws-stage">
-          <div class="ws-stage-head">
-            <div class="ws-stage-title">
-              <span id="wsSingleDot" class="dot"></span>
-              <strong id="wsSingleName">请选择左侧账号</strong>
-              <span id="wsSingleAppTag" class="ws-chip">Muse</span>
-              <span id="wsSingleProxyTag" class="ws-chip muted" hidden>直连</span>
+          <div class="ws-stage-card">
+            <div class="ws-stage-head">
+              <div class="ws-stage-title">
+                <span id="wsSingleDot" class="dot"></span>
+                <strong id="wsSingleName">请选择左侧账号</strong>
+                <span id="wsSingleAppTag" class="ws-chip">Muse</span>
+                <span id="wsSingleProxyTag" class="ws-chip muted" hidden>直连</span>
+              </div>
+              <div class="ws-stage-actions">
+                <button id="wsSingleQuickProxyBtn" class="btn ws-sm-btn" type="button" disabled title="切换该账号绑定的代理节点">
+                  <i data-lucide="network"></i>换节点
+                </button>
+                <button id="wsSingleReloadBtn" class="btn ws-sm-btn" type="button" disabled title="刷新当前账号页面">
+                  <i data-lucide="refresh-cw"></i>刷新
+                </button>
+                <button id="wsSingleDetachBtn" class="btn ws-sm-btn" type="button" disabled title="弹出为独立浏览器窗口">
+                  <i data-lucide="external-link"></i>弹出独立窗
+                </button>
+                <button id="wsSingleStopBtn" class="btn ws-sm-btn" type="button" disabled title="停止该账号会话">
+                  <i data-lucide="square"></i>停止
+                </button>
+              </div>
             </div>
-            <div class="ws-stage-actions">
-              <button id="wsSingleQuickProxyBtn" class="btn ws-sm-btn" type="button" disabled title="切换该账号绑定的代理节点">
-                <i data-lucide="network"></i>换节点
-              </button>
-              <button id="wsSingleReloadBtn" class="btn ws-sm-btn" type="button" disabled title="刷新当前账号页面">
-                <i data-lucide="refresh-cw"></i>刷新
-              </button>
-              <button id="wsSingleDetachBtn" class="btn ws-sm-btn" type="button" disabled title="弹出为独立浏览器窗口">
-                <i data-lucide="external-link"></i>弹出独立窗
-              </button>
-              <button id="wsSingleStopBtn" class="btn ws-sm-btn" type="button" disabled title="停止该账号会话">
-                <i data-lucide="square"></i>停止
-              </button>
-            </div>
-          </div>
-          <div id="wsSingleSlot" class="ws-dock-slot">
-            <div class="ws-slot-placeholder">
-              <i data-lucide="sparkles"></i>
-              <h3>点击左侧任意账号即可直接进入 Muse</h3>
-              <p>自动复用该账号在 ZenCloak 中已配置好的指纹、独立 Mihomo 代理、浏览器扩展与登录状态。</p>
+            <div id="wsSingleSlot" class="ws-dock-slot">
+              <div class="ws-slot-placeholder">
+                <i data-lucide="sparkles"></i>
+                <h3>点击左侧任意账号即可直接进入 Muse</h3>
+                <p>自动复用该账号在 ZenCloak 中已配置好的指纹、独立 Mihomo 代理、浏览器扩展与登录状态。</p>
+              </div>
             </div>
           </div>
         </div>
