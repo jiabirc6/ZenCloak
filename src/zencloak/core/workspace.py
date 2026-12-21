@@ -293,51 +293,82 @@ _GWL_EXSTYLE = -20
 _GWLP_HWNDPARENT = -8
 
 _WS_POPUP = 0x80000000
+_WS_CHILD = 0x40000000
 _WS_VISIBLE = 0x10000000
+_WS_CLIPCHILDREN = 0x02000000
+_WS_CLIPSIBLINGS = 0x04000000
 _WS_CAPTION = 0x00C00000
 _WS_THICKFRAME = 0x00040000
 _WS_MINIMIZEBOX = 0x00020000
 _WS_MAXIMIZEBOX = 0x00010000
 _WS_SYSMENU = 0x00080000
 _WS_FRAME_BITS = (
-    _WS_CAPTION | _WS_THICKFRAME | _WS_MINIMIZEBOX | _WS_MAXIMIZEBOX | _WS_SYSMENU
+    _WS_CAPTION
+    | _WS_THICKFRAME
+    | _WS_MINIMIZEBOX
+    | _WS_MAXIMIZEBOX
+    | _WS_SYSMENU
+    | _WS_POPUP
 )
 
 _WS_EX_TOOLWINDOW = 0x00000080
 _WS_EX_APPWINDOW = 0x00040000
+_WS_EX_NOACTIVATE = 0x08000000
 
 _SW_HIDE = 0
+_SW_SHOW = 5
 _SW_SHOWNA = 8
 _SW_RESTORE = 9
 
+_SWP_NOSIZE = 0x0001
+_SWP_NOMOVE = 0x0002
 _SWP_NOZORDER = 0x0004
 _SWP_NOACTIVATE = 0x0010
 _SWP_FRAMECHANGED = 0x0020
 _SWP_SHOWWINDOW = 0x0040
 _HWND_TOP = 0
 _GW_HWNDNEXT = 2
+_PM_REMOVE = 0x0001
 
 _BROWSER_CLASSES = {"Chrome_WidgetWin_1", "MozillaWindowClass"}
 
 
 class Win32WindowBackend:
-    """Direct ctypes Win32 window operations without EnumWindows Python callbacks.
+    """Direct ctypes Win32 window operations with hardware-clipped DWM host shells.
 
-    Avoiding C->Python callbacks guarantees we never starve on the GIL even if
-    another thread is busy, while keeping docking latency under 2 milliseconds.
+    Each docked browser window is reparented as a ``WS_CHILD`` inside its own
+    dedicated borderless ``WS_POPUP | WS_CLIPCHILDREN | WS_EX_TOOLWINDOW``
+    container owned by the ZenCloak main window:
+      - DWM hardware-clips Chromium's DirectComposition surface (``Intermediate
+        D3D Window``) strictly to the slot rectangle, so the 30px ``--app``
+        titlebar and 7px frame margins vanish completely and NEVER overlap the
+        workspace toolbar above.
+      - Hiding the browser before reparenting into a ``WS_EX_TOOLWINDOW`` clip
+        host forces Windows Explorer to immediately drop the stray Chromium
+        taskbar icon.
+      - A tiny dedicated message-pump thread owns all clip-host windows so they
+        stay responsive without ever blocking on the Python GIL.
     """
 
     def __init__(self) -> None:
         self._saved: dict[int, _SavedWindowStyle] = {}
-        self._applied_rgn: dict[int, tuple[int, int, int, int]] = {}
+        self._clip_hosts: dict[int, int] = {}  # chrome_hwnd -> clip_host_hwnd
         self._is_win32 = sys.platform == "win32"
+        self._ui_queue: list[tuple[Any, threading.Event, list[Any]]] = []
+        self._ui_lock = threading.Lock()
+        self._ui_stop = threading.Event()
+        self._ui_thread: threading.Thread | None = None
         if self._is_win32:
             self._user32 = ctypes.windll.user32
-            self._gdi32 = ctypes.windll.gdi32
             self._setup_signatures()
+            self._ui_thread = threading.Thread(
+                target=self._ui_pump_loop,
+                name="workspace-clip-ui",
+                daemon=True,
+            )
+            self._ui_thread.start()
         else:
             self._user32 = None
-            self._gdi32 = None
 
     def _setup_signatures(self) -> None:
         u32 = self._user32
@@ -363,6 +394,39 @@ class Win32WindowBackend:
         u32.IsZoomed.restype = wintypes.BOOL
         u32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
         u32.ShowWindow.restype = wintypes.BOOL
+        u32.SetParent.argtypes = [wintypes.HWND, wintypes.HWND]
+        u32.SetParent.restype = wintypes.HWND
+        u32.GetParent.argtypes = [wintypes.HWND]
+        u32.GetParent.restype = wintypes.HWND
+        u32.CreateWindowExW.argtypes = [
+            wintypes.DWORD,
+            wintypes.LPCWSTR,
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.HWND,
+            wintypes.HMENU,
+            wintypes.HINSTANCE,
+            wintypes.LPVOID,
+        ]
+        u32.CreateWindowExW.restype = wintypes.HWND
+        u32.DestroyWindow.argtypes = [wintypes.HWND]
+        u32.DestroyWindow.restype = wintypes.BOOL
+        u32.PeekMessageW.argtypes = [
+            ctypes.POINTER(wintypes.MSG),
+            wintypes.HWND,
+            wintypes.UINT,
+            wintypes.UINT,
+            wintypes.UINT,
+        ]
+        u32.PeekMessageW.restype = wintypes.BOOL
+        u32.TranslateMessage.argtypes = [ctypes.POINTER(wintypes.MSG)]
+        u32.TranslateMessage.restype = wintypes.BOOL
+        u32.DispatchMessageW.argtypes = [ctypes.POINTER(wintypes.MSG)]
+        u32.DispatchMessageW.restype = ctypes.c_ssize_t
         u32.SetWindowPos.argtypes = [
             wintypes.HWND,
             wintypes.HWND,
@@ -401,18 +465,55 @@ class Win32WindowBackend:
             wintypes.LPCWSTR,
         ]
         u32.FindWindowExW.restype = wintypes.HWND
-        u32.SetWindowRgn.argtypes = [wintypes.HWND, wintypes.HRGN, wintypes.BOOL]
-        u32.SetWindowRgn.restype = ctypes.c_int
-        self._gdi32.CreateRectRgn.argtypes = [
-            ctypes.c_int,
-            ctypes.c_int,
-            ctypes.c_int,
-            ctypes.c_int,
-        ]
-        self._gdi32.CreateRectRgn.restype = wintypes.HRGN
         if hasattr(u32, "GetDpiForWindow"):
             u32.GetDpiForWindow.argtypes = [wintypes.HWND]
             u32.GetDpiForWindow.restype = wintypes.UINT
+
+    def _ui_pump_loop(self) -> None:
+        msg = wintypes.MSG()
+        while not self._ui_stop.is_set():
+            # Drain pending Win32 messages for clip-host windows
+            while self._user32.PeekMessageW(ctypes.byref(msg), 0, 0, 0, _PM_REMOVE):
+                self._user32.TranslateMessage(ctypes.byref(msg))
+                self._user32.DispatchMessageW(ctypes.byref(msg))
+            # Execute any queued host-creation / destruction callbacks
+            batch: list[tuple[Any, threading.Event, list[Any]]] = []
+            with self._ui_lock:
+                if self._ui_queue:
+                    batch = self._ui_queue
+                    self._ui_queue = []
+            for fn, ev, out in batch:
+                try:
+                    out.append(fn())
+                except Exception:  # noqa: BLE001
+                    out.append(None)
+                finally:
+                    ev.set()
+            time.sleep(0.015)
+
+        # Tear down remaining clip hosts on shutdown
+        for clip_hwnd in list(self._clip_hosts.values()):
+            try:
+                if self._user32.IsWindow(clip_hwnd):
+                    self._user32.DestroyWindow(clip_hwnd)
+            except Exception:  # noqa: BLE001
+                pass
+        self._clip_hosts.clear()
+
+    def _run_on_ui_thread(self, fn: Any, timeout: float = 2.0) -> Any:
+        if not self._is_win32 or self._ui_stop.is_set():
+            return None
+        ev = threading.Event()
+        out: list[Any] = []
+        with self._ui_lock:
+            self._ui_queue.append((fn, ev, out))
+        ev.wait(timeout=timeout)
+        return out[0] if out else None
+
+    def close(self) -> None:
+        self._ui_stop.set()
+        if self._ui_thread is not None:
+            self._ui_thread.join(timeout=1.5)
 
     def is_window(self, hwnd: int | None) -> bool:
         if not self._is_win32 or not hwnd:
@@ -534,14 +635,7 @@ class Win32WindowBackend:
         return matched
 
     def _measure_app_chrome_insets(self, hwnd: int) -> tuple[int, int, int, int]:
-        """Measure Chromium's custom --app titlebar and frame margins in pixels.
-
-        In --app mode Chromium draws a ~30px custom titlebar and 7px side/bottom
-        margins inside ``Chrome_WidgetWin_1`` even after ``WS_CAPTION`` is
-        stripped. Comparing ``Chrome_RenderWidgetHostHWND`` against the outer
-        window gives the exact pixel insets across any DPI scaling so we can
-        clip them away cleanly with ``SetWindowRgn``.
-        """
+        """Measure Chromium's --app titlebar and side/bottom frame margins."""
         if not self._is_win32 or not self.is_window(hwnd):
             return (0, 0, 0, 0)
         render_hwnd = self._user32.FindWindowExW(
@@ -559,11 +653,57 @@ class Win32WindowBackend:
         it = int(rr.top - wr.top)
         ir = int(wr.right - rr.right)
         ib = int(wr.bottom - rr.bottom)
-        # Only clip typical --app titlebar/frame chrome; leave full tabbed
-        # browser windows (larger top bar > 68px) untouched.
-        if 0 <= il <= 24 and 0 <= ir <= 24 and 0 <= ib <= 24 and 16 <= it <= 68:
+        if 0 <= il <= 24 and 0 <= ir <= 24 and 0 <= ib <= 24 and 0 <= it <= 96:
             return (il, it, ir, ib)
         return (0, 0, 0, 0)
+
+    def _ensure_clip_host(
+        self,
+        chrome_hwnd: int,
+        host_hwnd: int,
+        left: int,
+        top: int,
+        width: int,
+        height: int,
+    ) -> int | None:
+        existing = self._clip_hosts.get(chrome_hwnd)
+        if existing and self.is_window(existing):
+            return existing
+
+        def _create() -> int | None:
+            ex_style = _WS_EX_TOOLWINDOW
+            style = _WS_POPUP | _WS_CLIPCHILDREN | _WS_CLIPSIBLINGS
+            clip = self._user32.CreateWindowExW(
+                ex_style,
+                "Static",
+                "",
+                style,
+                int(left),
+                int(top),
+                max(120, int(width)),
+                max(80, int(height)),
+                int(host_hwnd) if host_hwnd else 0,
+                0,
+                0,
+                None,
+            )
+            return int(clip) if clip else None
+
+        clip_hwnd = self._run_on_ui_thread(_create)
+        if clip_hwnd:
+            self._clip_hosts[chrome_hwnd] = clip_hwnd
+        return clip_hwnd
+
+    def _destroy_clip_host(self, chrome_hwnd: int) -> None:
+        clip_hwnd = self._clip_hosts.pop(chrome_hwnd, None)
+        if not clip_hwnd:
+            return
+
+        def _destroy() -> None:
+            if self._user32.IsWindow(clip_hwnd):
+                self._user32.DestroyWindow(clip_hwnd)
+
+        self._run_on_ui_thread(_destroy)
 
     def dock_window(
         self,
@@ -576,10 +716,27 @@ class Win32WindowBackend:
     ) -> bool:
         if not self._is_win32 or not self.is_window(hwnd):
             return False
-        if self._user32.IsZoomed(hwnd) or self._user32.IsIconic(hwnd):
-            self._user32.ShowWindow(hwnd, _SW_RESTORE)
 
-        if hwnd not in self._saved:
+        slot_w = max(120, int(width))
+        slot_h = max(80, int(height))
+
+        clip_hwnd = self._ensure_clip_host(
+            hwnd, host_hwnd, left, top, slot_w, slot_h
+        )
+        if not clip_hwnd:
+            return False
+
+        # Ensure clip_host is owned by ZenCloak main window and positioned
+        # strictly on the slot rectangle.
+        if host_hwnd:
+            cur_clip_owner = int(self._get_long(clip_hwnd, _GWLP_HWNDPARENT))
+            if cur_clip_owner != host_hwnd:
+                self._set_long(clip_hwnd, _GWLP_HWNDPARENT, host_hwnd)
+
+        first_dock = hwnd not in self._saved
+        if first_dock:
+            if self._user32.IsZoomed(hwnd) or self._user32.IsIconic(hwnd):
+                self._user32.ShowWindow(hwnd, _SW_RESTORE)
             rect = wintypes.RECT()
             self._user32.GetWindowRect(hwnd, ctypes.byref(rect))
             self._saved[hwnd] = _SavedWindowStyle(
@@ -589,69 +746,79 @@ class Win32WindowBackend:
                 rect=(int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)),
             )
 
-        saved = self._saved[hwnd]
-        target_style = (saved.style & ~_WS_FRAME_BITS) | _WS_POPUP | _WS_VISIBLE
-        target_exstyle = (saved.exstyle & ~_WS_EX_APPWINDOW) | _WS_EX_TOOLWINDOW
+        already_child = int(self._user32.GetParent(hwnd)) == clip_hwnd
+        if not already_child:
+            # Hide before switching style + SetParent so Windows Explorer
+            # immediately removes the standalone Chromium taskbar button.
+            self._user32.ShowWindow(hwnd, _SW_HIDE)
+            saved = self._saved[hwnd]
+            child_style = (saved.style & ~_WS_FRAME_BITS) | _WS_CHILD | _WS_VISIBLE
+            child_exstyle = (saved.exstyle & ~_WS_EX_APPWINDOW) | _WS_EX_TOOLWINDOW
+            self._set_long(hwnd, _GWL_STYLE, child_style)
+            self._set_long(hwnd, _GWL_EXSTYLE, child_exstyle)
+            self._user32.SetParent(hwnd, clip_hwnd)
 
-        cur_style = int(self._get_long(hwnd, _GWL_STYLE))
-        cur_exstyle = int(self._get_long(hwnd, _GWL_EXSTYLE))
-        cur_owner = int(self._get_long(hwnd, _GWLP_HWNDPARENT))
+        # Position the hardware-clipping container at the exact slot bounds
+        self._user32.SetWindowPos(
+            clip_hwnd,
+            _HWND_TOP,
+            int(left),
+            int(top),
+            slot_w,
+            slot_h,
+            _SWP_NOACTIVATE | _SWP_SHOWWINDOW,
+        )
 
-        style_changed = False
-        if (cur_style & 0xFFFFFFFF) != (target_style & 0xFFFFFFFF):
-            self._set_long(hwnd, _GWL_STYLE, target_style)
-            style_changed = True
-        if (cur_exstyle & 0xFFFFFFFF) != (target_exstyle & 0xFFFFFFFF):
-            self._set_long(hwnd, _GWL_EXSTYLE, target_exstyle)
-            style_changed = True
-        if host_hwnd and cur_owner != host_hwnd:
-            self._set_long(hwnd, _GWLP_HWNDPARENT, host_hwnd)
-            style_changed = True
-
-        slot_w = max(120, int(width))
-        slot_h = max(80, int(height))
+        # Position Chromium inside clip_host offset negatively by its --app
+        # titlebar/frame insets so DWM clips them cleanly to 0px outside slot.
         il, it, ir, ib = self._measure_app_chrome_insets(hwnd)
-        win_left = int(left) - il
-        win_top = int(top) - it
-        win_w = slot_w + il + ir
-        win_h = slot_h + it + ib
-
         flags = _SWP_NOACTIVATE | _SWP_SHOWWINDOW
-        if style_changed:
+        if not already_child:
             flags |= _SWP_FRAMECHANGED
         self._user32.SetWindowPos(
             hwnd,
             _HWND_TOP,
-            win_left,
-            win_top,
-            win_w,
-            win_h,
+            -il,
+            -it,
+            slot_w + il + ir,
+            slot_h + it + ib,
             flags,
         )
 
-        # Clip away Chromium's --app titlebar and side/bottom frame margins so
-        # only the pure web viewport fills the workspace slot seamlessly.
-        if il or it or ir or ib:
-            rgn_box = (il, it, il + slot_w, it + slot_h)
-            if self._applied_rgn.get(hwnd) != rgn_box:
-                rgn = self._gdi32.CreateRectRgn(*rgn_box)
-                if rgn:
-                    if self._user32.SetWindowRgn(hwnd, rgn, True):
-                        self._applied_rgn[hwnd] = rgn_box
+        # On first reparent Chromium may recompute its non-client insets after
+        # receiving WM_STYLECHANGED; re-measure once and snap immediately.
+        if not already_child:
+            il2, it2, ir2, ib2 = self._measure_app_chrome_insets(hwnd)
+            if (il2, it2, ir2, ib2) != (il, it, ir, ib):
+                self._user32.SetWindowPos(
+                    hwnd,
+                    _HWND_TOP,
+                    -il2,
+                    -it2,
+                    slot_w + il2 + ir2,
+                    slot_h + it2 + ib2,
+                    _SWP_NOACTIVATE | _SWP_SHOWWINDOW,
+                )
         return True
 
     def hide_window(self, hwnd: int) -> None:
-        if self._is_win32 and self.is_window(hwnd):
+        if not self._is_win32:
+            return
+        clip_hwnd = self._clip_hosts.get(hwnd)
+        if clip_hwnd and self.is_window(clip_hwnd):
+            self._user32.ShowWindow(clip_hwnd, _SW_HIDE)
+        elif self.is_window(hwnd):
             self._user32.ShowWindow(hwnd, _SW_HIDE)
 
     def detach_window(self, hwnd: int) -> bool:
         if not self._is_win32 or not self.is_window(hwnd):
             self._saved.pop(hwnd, None)
-            self._applied_rgn.pop(hwnd, None)
+            self._destroy_clip_host(hwnd)
             return False
-        if self._applied_rgn.pop(hwnd, None) is not None:
-            self._user32.SetWindowRgn(hwnd, 0, True)
         saved = self._saved.pop(hwnd, None)
+        self._user32.ShowWindow(hwnd, _SW_HIDE)
+        self._user32.SetParent(hwnd, 0)
+        self._destroy_clip_host(hwnd)
         if saved is not None:
             self._set_long(hwnd, _GWL_STYLE, saved.style | _WS_VISIBLE)
             self._set_long(hwnd, _GWL_EXSTYLE, saved.exstyle)
@@ -668,8 +835,9 @@ class Win32WindowBackend:
                 h,
                 _SWP_FRAMECHANGED | _SWP_SHOWWINDOW,
             )
+            self._user32.ShowWindow(hwnd, _SW_SHOW)
         else:
-            self._user32.ShowWindow(hwnd, _SW_SHOWNA)
+            self._user32.ShowWindow(hwnd, _SW_SHOW)
         return True
 
 
@@ -814,7 +982,11 @@ class WorkspaceManager:
         pid = str(profile_id or "").strip()
         with self._lock:
             self._slots.pop(pid, None)
-            self._docked_hwnds.pop(pid, None)
+            hwnd = self._docked_hwnds.pop(pid, None)
+            if hwnd is not None:
+                cleanup = getattr(self._backend, "_destroy_clip_host", None)
+                if callable(cleanup):
+                    cleanup(hwnd)
 
     def status(self) -> dict[str, Any]:
         with self._lock:
@@ -841,16 +1013,25 @@ class WorkspaceManager:
                     pass
             self._docked_hwnds.clear()
             self._slots.clear()
+        close_backend = getattr(self._backend, "close", None)
+        if callable(close_backend):
+            try:
+                close_backend()
+            except Exception:  # noqa: BLE001
+                pass
 
     def _apply_unlocked(self) -> dict[str, Any]:
         # Clean dead HWNDs first
         dead = [
-            pid
+            (pid, hwnd)
             for pid, hwnd in self._docked_hwnds.items()
             if not self._backend.is_window(hwnd)
         ]
-        for pid in dead:
+        cleanup = getattr(self._backend, "_destroy_clip_host", None)
+        for pid, hwnd in dead:
             self._docked_hwnds.pop(pid, None)
+            if callable(cleanup):
+                cleanup(hwnd)
 
         host_hwnd = self._resolve_host_hwnd_unlocked()
         geom = self._backend.get_host_geometry(host_hwnd) if host_hwnd else None
