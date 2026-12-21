@@ -341,12 +341,16 @@ class Win32WindowBackend:
 
     def __init__(self) -> None:
         self._saved: dict[int, _SavedWindowStyle] = {}
+        self._applied_rgn: dict[int, tuple[int, int, int, int]] = {}
+        self._applied_d3d_rgn: dict[int, tuple[int, int, int, int]] = {}
         self._is_win32 = sys.platform == "win32"
         if self._is_win32:
             self._user32 = ctypes.windll.user32
+            self._gdi32 = ctypes.windll.gdi32
             self._setup_signatures()
         else:
             self._user32 = None
+            self._gdi32 = None
 
     def _setup_signatures(self) -> None:
         u32 = self._user32
@@ -403,6 +407,22 @@ class Win32WindowBackend:
         u32.ClientToScreen.restype = wintypes.BOOL
         u32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
         u32.FindWindowW.restype = wintypes.HWND
+        u32.FindWindowExW.argtypes = [
+            wintypes.HWND,
+            wintypes.HWND,
+            wintypes.LPCWSTR,
+            wintypes.LPCWSTR,
+        ]
+        u32.FindWindowExW.restype = wintypes.HWND
+        u32.SetWindowRgn.argtypes = [wintypes.HWND, wintypes.HRGN, wintypes.BOOL]
+        u32.SetWindowRgn.restype = ctypes.c_int
+        self._gdi32.CreateRectRgn.argtypes = [
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+        ]
+        self._gdi32.CreateRectRgn.restype = wintypes.HRGN
         if hasattr(u32, "GetDpiForWindow"):
             u32.GetDpiForWindow.argtypes = [wintypes.HWND]
             u32.GetDpiForWindow.restype = wintypes.UINT
@@ -529,6 +549,29 @@ class Win32WindowBackend:
                 continue
         return matched
 
+    def _measure_app_chrome_insets(self, hwnd: int) -> tuple[int, int, int, int]:
+        """Measure Chromium's --app titlebar and side/bottom frame margins."""
+        if not self._is_win32 or not self.is_window(hwnd):
+            return (0, 0, 0, 0)
+        render_hwnd = self._user32.FindWindowExW(
+            hwnd, 0, "Chrome_RenderWidgetHostHWND", None
+        )
+        if not render_hwnd:
+            return (0, 0, 0, 0)
+        wr = wintypes.RECT()
+        rr = wintypes.RECT()
+        if not self._user32.GetWindowRect(hwnd, ctypes.byref(wr)):
+            return (0, 0, 0, 0)
+        if not self._user32.GetWindowRect(render_hwnd, ctypes.byref(rr)):
+            return (0, 0, 0, 0)
+        il = int(rr.left - wr.left)
+        it = int(rr.top - wr.top)
+        ir = int(wr.right - rr.right)
+        ib = int(wr.bottom - rr.bottom)
+        if 0 <= il <= 24 and 0 <= ir <= 24 and 0 <= ib <= 24 and 16 <= it <= 68:
+            return (il, it, ir, ib)
+        return (0, 0, 0, 0)
+
     def dock_window(
         self,
         hwnd: int,
@@ -582,18 +625,46 @@ class Win32WindowBackend:
             self._set_long(hwnd, _GWLP_HWNDPARENT, host_hwnd)
             style_changed = True
 
+        slot_w = max(120, int(width))
+        slot_h = max(80, int(height))
+        il, it, ir, ib = self._measure_app_chrome_insets(hwnd)
+        win_left = int(left) - il
+        win_top = int(top) - it
+        win_w = slot_w + il + ir
+        win_h = slot_h + it + ib
+
         flags = _SWP_NOACTIVATE | _SWP_SHOWWINDOW
         if style_changed or first_dock:
             flags |= _SWP_FRAMECHANGED
         self._user32.SetWindowPos(
             hwnd,
             _HWND_TOP,
-            int(left),
-            int(top),
-            max(120, int(width)),
-            max(80, int(height)),
+            win_left,
+            win_top,
+            win_w,
+            win_h,
             flags,
         )
+
+        # Clip BOTH the outer Chrome_WidgetWin_1 AND its child Intermediate D3D
+        # Window so Chromium's 30px --app titlebar and DirectComposition strip
+        # are cleanly hidden without cross-process SetParent (keeping native
+        # TSF / Doubao IME input 100% intact).
+        if il or it or ir or ib:
+            rgn_box = (il, it, il + slot_w, it + slot_h)
+            if self._applied_rgn.get(hwnd) != rgn_box:
+                rgn = self._gdi32.CreateRectRgn(*rgn_box)
+                if rgn and self._user32.SetWindowRgn(hwnd, rgn, True):
+                    self._applied_rgn[hwnd] = rgn_box
+            d3d_hwnd = self._user32.FindWindowExW(
+                hwnd, 0, "Intermediate D3D Window", None
+            )
+            if d3d_hwnd:
+                d3d_box = (0, it, slot_w, it + slot_h)
+                if self._applied_d3d_rgn.get(d3d_hwnd) != d3d_box:
+                    d3d_rgn = self._gdi32.CreateRectRgn(*d3d_box)
+                    if d3d_rgn and self._user32.SetWindowRgn(d3d_hwnd, d3d_rgn, True):
+                        self._applied_d3d_rgn[d3d_hwnd] = d3d_box
         return True
 
     def hide_window(self, hwnd: int) -> None:
@@ -603,7 +674,15 @@ class Win32WindowBackend:
     def detach_window(self, hwnd: int) -> bool:
         if not self._is_win32 or not self.is_window(hwnd):
             self._saved.pop(hwnd, None)
+            self._applied_rgn.pop(hwnd, None)
             return False
+        if self._applied_rgn.pop(hwnd, None) is not None:
+            self._user32.SetWindowRgn(hwnd, 0, True)
+        d3d_hwnd = self._user32.FindWindowExW(
+            hwnd, 0, "Intermediate D3D Window", None
+        )
+        if d3d_hwnd and self._applied_d3d_rgn.pop(d3d_hwnd, None) is not None:
+            self._user32.SetWindowRgn(d3d_hwnd, 0, True)
         saved = self._saved.pop(hwnd, None)
         self._user32.ShowWindow(hwnd, _SW_HIDE)
         if saved is not None:
