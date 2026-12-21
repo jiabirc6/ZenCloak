@@ -326,6 +326,7 @@ _SWP_NOZORDER = 0x0004
 _SWP_NOACTIVATE = 0x0010
 _SWP_FRAMECHANGED = 0x0020
 _SWP_SHOWWINDOW = 0x0040
+_SWP_ASYNCWINDOWPOS = 0x4000
 _HWND_TOP = 0
 _GW_HWNDNEXT = 2
 _PM_REMOVE = 0x0001
@@ -394,6 +395,8 @@ class Win32WindowBackend:
         u32.IsZoomed.restype = wintypes.BOOL
         u32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
         u32.ShowWindow.restype = wintypes.BOOL
+        u32.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
+        u32.ShowWindowAsync.restype = wintypes.BOOL
         u32.SetParent.argtypes = [wintypes.HWND, wintypes.HWND]
         u32.SetParent.restype = wintypes.HWND
         u32.GetParent.argtypes = [wintypes.HWND]
@@ -672,7 +675,7 @@ class Win32WindowBackend:
 
         def _create() -> int | None:
             ex_style = _WS_EX_TOOLWINDOW
-            style = _WS_POPUP | _WS_CLIPCHILDREN | _WS_CLIPSIBLINGS
+            style = _WS_POPUP | _WS_CLIPCHILDREN | _WS_CLIPSIBLINGS | _WS_VISIBLE
             clip = self._user32.CreateWindowExW(
                 ex_style,
                 "Static",
@@ -746,7 +749,7 @@ class Win32WindowBackend:
                 rect=(int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)),
             )
 
-        already_child = int(self._user32.GetParent(hwnd)) == clip_hwnd
+        already_child = int(self._user32.GetParent(hwnd) or 0) == clip_hwnd
         if not already_child:
             # Hide before switching style + SetParent so Windows Explorer
             # immediately removes the standalone Chromium taskbar button.
@@ -758,7 +761,8 @@ class Win32WindowBackend:
             self._set_long(hwnd, _GWL_EXSTYLE, child_exstyle)
             self._user32.SetParent(hwnd, clip_hwnd)
 
-        # Position the hardware-clipping container at the exact slot bounds
+        # Position and show the hardware-clipping container asynchronously so
+        # cross-thread child windows never deadlock on SendMessage.
         self._user32.SetWindowPos(
             clip_hwnd,
             _HWND_TOP,
@@ -766,8 +770,10 @@ class Win32WindowBackend:
             int(top),
             slot_w,
             slot_h,
-            _SWP_NOACTIVATE | _SWP_SHOWWINDOW,
+            _SWP_NOACTIVATE | _SWP_SHOWWINDOW | _SWP_ASYNCWINDOWPOS,
         )
+        if not self._user32.IsWindowVisible(clip_hwnd):
+            self._user32.ShowWindowAsync(clip_hwnd, _SW_SHOWNA)
 
         # Position Chromium inside clip_host offset negatively by its --app
         # titlebar/frame insets so DWM clips them cleanly to 0px outside slot.
@@ -806,9 +812,9 @@ class Win32WindowBackend:
             return
         clip_hwnd = self._clip_hosts.get(hwnd)
         if clip_hwnd and self.is_window(clip_hwnd):
-            self._user32.ShowWindow(clip_hwnd, _SW_HIDE)
+            self._user32.ShowWindowAsync(clip_hwnd, _SW_HIDE)
         elif self.is_window(hwnd):
-            self._user32.ShowWindow(hwnd, _SW_HIDE)
+            self._user32.ShowWindowAsync(hwnd, _SW_HIDE)
 
     def detach_window(self, hwnd: int) -> bool:
         if not self._is_win32 or not self.is_window(hwnd):
@@ -868,6 +874,7 @@ class WorkspaceManager:
         self._host_hwnd: int | None = None
         self._slots: dict[str, SlotSpec] = {}
         self._docked_hwnds: dict[str, int] = {}
+        self._dock_settle_until: dict[str, float] = {}
         self._hidden: bool = True
         self._tray_hidden: bool = False
         self._last_geom: HostGeometry | None = None
@@ -1069,7 +1076,10 @@ class WorkspaceManager:
             if not hwnd:
                 pending.append(pid)
                 continue
+            is_new = self._docked_hwnds.get(pid) != hwnd
             self._docked_hwnds[pid] = hwnd
+            if is_new:
+                self._dock_settle_until[pid] = time.monotonic() + 2.0
             left, top, width, height = compute_physical_rect(slot, geom)
             if self._backend.dock_window(hwnd, host_hwnd, left, top, width, height):
                 docked_now.append(pid)
@@ -1101,7 +1111,12 @@ class WorkspaceManager:
                             or not self._backend.is_window(self._docked_hwnds[pid])
                             for pid in self._slots
                         )
-                        if geom != self._last_geom or missing_any:
+                        now = time.monotonic()
+                        settling = any(
+                            self._dock_settle_until.get(pid, 0.0) > now
+                            for pid in self._slots
+                        )
+                        if geom != self._last_geom or missing_any or settling:
                             self._apply_unlocked()
             except Exception:  # noqa: BLE001 - watcher must never die
                 pass
