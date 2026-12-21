@@ -2040,6 +2040,7 @@ textarea {
   place-items: center;
   width: 38px;
   height: 38px;
+  padding: 0;
   border-radius: 11px;
   border: 1px solid transparent;
   background: transparent;
@@ -2084,8 +2085,37 @@ textarea {
   color: #fff;
   font-size: 13px;
   font-weight: 700;
-  opacity: 0.78;
+  opacity: 0.86;
   transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.ws-app-icon.has-logo {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+  opacity: 1;
+}
+
+.ws-app-icon.has-logo svg {
+  width: 19px;
+  height: 19px;
+  display: block;
+}
+
+.ws-app-dot.has-logo {
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.ws-app-dot.has-logo svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+
+:root[data-theme="dark"] .ws-app-icon.has-logo svg[fill="#111827"],
+:root[data-theme="dark"] .ws-app-dot.has-logo svg[fill="#111827"] {
+  fill: #f3f4f6;
 }
 
 .ws-app-item:hover .ws-app-icon,
