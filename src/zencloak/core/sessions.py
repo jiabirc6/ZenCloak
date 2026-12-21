@@ -111,7 +111,12 @@ class SessionManager:
         self._sessions: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
 
-    def launch(self, profile: dict) -> dict:
+    def launch(
+        self,
+        profile: dict,
+        app_url: str | None = None,
+        skip_maximize: bool = False,
+    ) -> dict:
         profile_id = profile["id"]
         with self._lock:
             existing = self._sessions.get(profile_id)
@@ -129,6 +134,8 @@ class SessionManager:
                 "thread": None,
                 "cdp_port": None,
                 "closer": None,
+                "app_url": app_url,
+                "skip_maximize": bool(skip_maximize or app_url),
             }
             self._sessions[profile_id] = session
         thread = threading.Thread(
@@ -243,14 +250,25 @@ class SessionManager:
         steps: list[dict[str, Any]] | None = None,
         return_snapshot: bool = True,
         bounds: dict[str, Any] | None = None,
+        url: str | None = None,
         timeout: float = 30.0,
     ) -> dict:
-        """Run a page operation (list/read/screenshot/snapshot/act/locate/set_bounds) in the session thread.
+        """Run a page operation (list/read/screenshot/snapshot/act/locate/set_bounds/reload/navigate) in the session thread.
 
         Same threading constraint as run_probe: the session loop owns the
         Playwright context, so operations go through the work queue.
         """
-        if op not in {"list", "read", "screenshot", "snapshot", "act", "locate", "set_bounds"}:
+        if op not in {
+            "list",
+            "read",
+            "screenshot",
+            "snapshot",
+            "act",
+            "locate",
+            "set_bounds",
+            "reload",
+            "navigate",
+        }:
             raise SessionError(f"未知页面操作: {op}")
         with self._lock:
             session = self._sessions.get(profile_id)
@@ -265,6 +283,7 @@ class SessionManager:
                 "steps": steps,
                 "return_snapshot": return_snapshot,
                 "bounds": bounds,
+                "url": url,
                 "event": threading.Event(),
                 "result": None,
             }
@@ -317,10 +336,15 @@ class SessionManager:
                     profile_name=profile.get("name"),
                 )
             closer = None
+            app_url = session.get("app_url")
+            skip_maximize = bool(session.get("skip_maximize"))
             if kernel == "cloak":
-                context = self._launcher(
-                    **self._build_launch_kwargs(profile, proxy_server, cdp_port)
+                launch_kwargs = (
+                    self._build_launch_kwargs(profile, proxy_server, cdp_port, app_url=app_url)
+                    if app_url
+                    else self._build_launch_kwargs(profile, proxy_server, cdp_port)
                 )
+                context = self._launcher(**launch_kwargs)
             else:
                 # Camoufox is Firefox: MV3 Chromium extensions do not apply.
                 if kernel in {"chrome", "chromium"}:
@@ -330,8 +354,14 @@ class SessionManager:
                     )
                 else:
                     ext_dir = None
-                context, closer = launch_extra_kernel(
-                    kernel, profile, self.data_root, proxy_server, cdp_port, ext_dir
+                context, closer = (
+                    launch_extra_kernel(
+                        kernel, profile, self.data_root, proxy_server, cdp_port, ext_dir, app_url=app_url
+                    )
+                    if app_url
+                    else launch_extra_kernel(
+                        kernel, profile, self.data_root, proxy_server, cdp_port, ext_dir
+                    )
                 )
             if profile.get("spoof_voices", True):
                 # The kernel does not patch speechSynthesis; rewrite the OS
@@ -346,7 +376,10 @@ class SessionManager:
                 session["closer"] = closer
                 session["status"] = "running"
                 session["error"] = None
-            self._prepare_start_page(context, profile)
+            if app_url:
+                self._prepare_app_page(context, app_url)
+            else:
+                self._prepare_start_page(context, profile)
             self._open_urls_from_queue(context, session)
             # Chromium honours --start-maximized only on first run; afterwards
             # the persisted placement wins, and a placement saved against a
@@ -354,25 +387,27 @@ class SessionManager:
             # every launch. Re-maximize so Windows recomputes from the
             # current work area. Daemon thread: stop() joins this thread with
             # a 5s timeout and the window fixup must never delay it.
-            pages = list(getattr(context, "pages", []) or [])
-            if not (pages and self._maximize_via_cdp(context, pages[0])) and kernel == "cloak":
-                threading.Thread(
-                    target=self._window_fixup,
-                    args=(profile["seed"],),
-                    name=f"maximize-{profile['id']}",
-                    daemon=True,
-                ).start()
+            if not skip_maximize:
+                pages = list(getattr(context, "pages", []) or [])
+                if not (pages and self._maximize_via_cdp(context, pages[0])) and kernel == "cloak":
+                    threading.Thread(
+                        target=self._window_fixup,
+                        args=(profile["seed"],),
+                        name=f"maximize-{profile['id']}",
+                        daemon=True,
+                    ).start()
             if hasattr(context, "on"):
-                new_tab_url = profile.get("start_url") or "https://www.google.com"
+                new_tab_url = app_url or profile.get("start_url") or "https://www.google.com"
 
                 def _on_new_page(new_page: Any) -> None:
-                    if not self._maximize_via_cdp(context, new_page) and kernel == "cloak":
-                        threading.Thread(
-                            target=self._window_fixup,
-                            args=(profile["seed"],),
-                            name=f"maximize-page-{profile['id']}",
-                            daemon=True,
-                        ).start()
+                    if not skip_maximize:
+                        if not self._maximize_via_cdp(context, new_page) and kernel == "cloak":
+                            threading.Thread(
+                                target=self._window_fixup,
+                                args=(profile["seed"],),
+                                name=f"maximize-page-{profile['id']}",
+                                daemon=True,
+                            ).start()
                     try:
                         if getattr(new_page, "url", "") in _BLANK_URLS:
                             new_page.goto(new_tab_url, wait_until="domcontentloaded")
@@ -430,6 +465,26 @@ class SessionManager:
                 item["opened"] = opened
                 item["page_index"] = page_index
             item["event"].set()
+
+    def _prepare_app_page(self, context: Any, app_url: str) -> None:
+        """Ensure a workspace app session has at least one page on ``app_url``."""
+        try:
+            pages = list(context.pages)
+            target_host = urlsplit(app_url).netloc.lower()
+            if any(
+                urlsplit(getattr(p, "url", "") or "").netloc.lower() == target_host
+                for p in pages
+            ):
+                return
+            blank_pages = [p for p in pages if getattr(p, "url", "") in _BLANK_URLS]
+            if blank_pages:
+                blank_pages[0].goto(app_url, wait_until="domcontentloaded", timeout=60000)
+            elif pages:
+                pages[0].goto(app_url, wait_until="domcontentloaded", timeout=60000)
+            else:
+                self._open_page(context, app_url)
+        except Exception:  # noqa: BLE001 - never let app page setup kill session
+            pass
 
     def _prepare_start_page(self, context: Any, profile: dict) -> None:
         start_url = profile.get("start_url")
@@ -621,6 +676,7 @@ class SessionManager:
         profile: dict,
         proxy_server: str | None = None,
         cdp_port: int | None = None,
+        app_url: str | None = None,
     ) -> dict:
         args = [
             f"--fingerprint={profile['seed']}",
@@ -630,12 +686,15 @@ class SessionManager:
             f"--accept-lang={build_accept_lang_value(profile.get('locale'))}",
             "--hide-crash-restore-bubble",
             "--test-type",
-            "--start-maximized",
             f"--fingerprint-locale={profile['locale']}",
             f"--disable-features={_DISABLE_FEATURES}",
             merge_enable_features(["Translate"]),
             *build_memory_saver_args(),
         ]
+        if app_url:
+            args.append(f"--app={app_url}")
+        else:
+            args.append("--start-maximized")
         if cdp_port:
             args.append(f"--remote-debugging-port={cdp_port}")
         if profile.get("user_agent"):
@@ -883,6 +942,16 @@ class SessionManager:
             if op == "locate":
                 page.bring_to_front()
                 return {"ok": True}
+            if op == "reload":
+                page.reload(wait_until="domcontentloaded", timeout=30000)
+                return {"ok": True, "url": page.url}
+            if op == "navigate":
+                target_url = str(item.get("url") or "").strip()
+                parsed = urlsplit(target_url)
+                if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+                    raise SessionError("仅支持 http/https URL")
+                page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
+                return {"ok": True, "url": page.url}
             if op == "set_bounds":
                 bounds = item.get("bounds") or {}
                 if not hasattr(context, "new_cdp_session"):

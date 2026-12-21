@@ -423,3 +423,102 @@ def test_appearance_switches_between_light_and_dark():
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 proc.kill()
+
+
+@pytest.mark.skipif(not Path(CHROME).exists(), reason="Chrome not available")
+def test_workspace_mode_and_split_screen_ui():
+    """Clicking 'Muse 工作台' opens the secondary menu with single, proxy pool & split grid."""
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(ROOT / "src")
+    with tempfile.TemporaryDirectory(prefix="zencloak-ws-ui-") as data_dir:
+        proc = subprocess.Popen(
+            [
+                sys.executable, "-u", "-m", "zencloak",
+                "--headless-ui", "--data-dir", data_dir,
+            ],
+            cwd=str(ROOT), env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            creationflags=CREATE_NO_WINDOW,
+        )
+        try:
+            url = api_token = None
+            for _ in range(120):
+                line = proc.stdout.readline()
+                if not line:
+                    break
+                match = re.search(r"http://127\.0\.0\.1:\d+", line)
+                if match and url is None:
+                    url = match.group(0)
+                token_match = re.search(r"API token: (\S+)", line)
+                if token_match and api_token is None:
+                    api_token = token_match.group(1)
+                if url and api_token:
+                    break
+            assert url and api_token, "UI server did not start"
+
+            headers = {"Authorization": f"Bearer {api_token}", "Content-Type": "application/json"}
+            for name in ("Muse主号", "Muse小号"):
+                req = urllib.request.Request(
+                    url + "/api/profiles",
+                    headers=headers,
+                    data=json.dumps({"name": name, "tags": ["muse"]}).encode(),
+                    method="POST",
+                )
+                urllib.request.urlopen(req, timeout=5).read()
+
+            sub_source = """
+proxies:
+  - {name: US-Node-1, type: vless, server: 1.2.3.4, port: 443}
+  - {name: JP-Node-2, type: ss, server: 5.6.7.8, port: 8388}
+"""
+            req = urllib.request.Request(
+                url + "/api/proxy/subscriptions/import",
+                headers=headers,
+                data=json.dumps({"source": sub_source, "name": "CC池"}).encode(),
+                method="POST",
+            )
+            urllib.request.urlopen(req, timeout=10).read()
+
+            with sync_playwright() as p:
+                browser = p.chromium.launch(executable_path=CHROME, headless=True)
+                page = browser.new_page(viewport={"width": 1280, "height": 860})
+                errors: list[str] = []
+                page.on("pageerror", lambda exc: errors.append(str(exc)))
+                page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                page.evaluate("localStorage.setItem('zencloak_api_token', %s)" % json.dumps(api_token))
+                page.reload(wait_until="domcontentloaded")
+                page.wait_for_selector("#modeWorkspaceBtn", timeout=10000)
+
+                # Enter Muse Workspace from left sidebar
+                page.locator("#modeWorkspaceBtn").click()
+                page.wait_for_selector("#workspaceShell:not([hidden])", timeout=5000)
+                assert page.locator(".ws-account-card").count() >= 2
+
+                # Switch to Proxy Pool subtab and verify pool + nodes + bindings
+                page.locator(".ws-subtab[data-ws-tab='proxy']").click()
+                page.wait_for_selector("#wsViewProxy:not([hidden])", timeout=5000)
+                page.wait_for_selector(".ws-pool-card", timeout=5000)
+                assert "CC池" in page.locator("#wsPoolList").inner_text()
+                assert page.locator(".ws-node-chip").count() == 2
+                assert page.locator(".ws-bind-row").count() >= 2
+
+                # Switch to Multi-Screen Workbench and verify 2-split -> 4-split
+                page.locator(".ws-subtab[data-ws-tab='grid']").click()
+                page.wait_for_selector("#wsViewGrid:not([hidden])", timeout=5000)
+                assert page.locator(".ws-grid-cell").count() == 2
+
+                page.locator("#wsGrid4Btn").click()
+                page.wait_for_timeout(200)
+                assert page.locator(".ws-grid-cell").count() == 4
+
+                # Return to Profiles view
+                page.locator("#wsReturnProfilesBtn").click()
+                page.wait_for_selector(".app:not([hidden])", timeout=5000)
+                assert errors == [], f"JS errors: {errors}"
+                browser.close()
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()

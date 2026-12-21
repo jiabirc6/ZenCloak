@@ -144,6 +144,7 @@ def _chrome_kwargs(
     cdp_port: int | None,
     ext_dir: str | None,
     executable_path: str | None = None,
+    app_url: str | None = None,
 ) -> dict:
     # Maximize into the real work area: the screen fingerprint (e.g. 1080)
     # disagrees with the actual desktop by the taskbar height, and the
@@ -151,13 +152,16 @@ def _chrome_kwargs(
     args = [
         f"--lang={profile['locale']}",
         f"--accept-lang={build_accept_lang_value(profile.get('locale'))}",
-        "--start-maximized",
         "--hide-crash-restore-bubble",
         "--test-type",
         "--disable-blink-features=AutomationControlled",
         merge_enable_features(["Translate"]),
         *build_memory_saver_args(),
     ]
+    if app_url:
+        args.append(f"--app={app_url}")
+    else:
+        args.append("--start-maximized")
     if profile.get("user_agent"):
         args.append(f"--user-agent={profile['user_agent']}")
     if cdp_port:
@@ -199,6 +203,7 @@ def launch_chrome(
     proxy_server: str | None,
     cdp_port: int | None,
     ext_dir: str | None = None,
+    app_url: str | None = None,
 ) -> tuple[Any, Callable[[], None]]:
     user_data_dir = str(_profile_dir(data_root, profile))
     chrome_bin = find_system_chrome()
@@ -214,6 +219,7 @@ def launch_chrome(
         cdp_port,
         ext_dir,
         executable_path=str(chrome_bin),
+        app_url=app_url,
     )
     pw = sync_playwright().start()
     try:
@@ -230,6 +236,7 @@ def launch_camoufox(
     proxy_server: str | None,
     cdp_port: int | None,
     ext_dir: str | None = None,
+    app_url: str | None = None,
 ) -> tuple[Any, Callable[[], None]]:
     try:
         from camoufox.addons import DefaultAddons
@@ -291,8 +298,11 @@ def launch_extra_kernel(
     proxy_server: str | None,
     cdp_port: int | None,
     ext_dir: str | None = None,
+    app_url: str | None = None,
 ) -> tuple[Any, Callable[[], None]]:
     adapter = ADAPTERS.get(kernel)
     if adapter is None:
         raise RuntimeError(f"未知内核：{kernel}")
+    if app_url is not None:
+        return adapter(profile, data_root, proxy_server, cdp_port, ext_dir, app_url=app_url)
     return adapter(profile, data_root, proxy_server, cdp_port, ext_dir)

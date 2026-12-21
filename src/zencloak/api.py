@@ -39,6 +39,7 @@ from zencloak.core.proxy_uri import validate_rotation_url
 from zencloak.core.sessions import SessionError, SessionManager
 from zencloak.core.shutdown import spawn_hard_exit
 from zencloak.core.window import collect_profile_memory
+from zencloak.core.workspace import WorkspaceManager, WorkspaceStore
 from zencloak.core.subscriptions import (
     delete_subscription,
     get_subscription,
@@ -57,11 +58,18 @@ def create_app(
     sessions: SessionManager,
     api_token: str | None = None,
     proxy_manager: ProxyManager | None = None,
+    workspace_manager: WorkspaceManager | None = None,
 ) -> FastAPI:
     app = FastAPI(title="ZenCloak", version="0.8.0")
+    workspace_store = WorkspaceStore(store.data_dir)
+    ws_manager = workspace_manager or WorkspaceManager(
+        data_root=store.data_dir,
+        start_watcher=False,
+    )
     app.state.store = store
     app.state.sessions = sessions
     app.state.proxy_manager = proxy_manager
+    app.state.workspace_manager = ws_manager
     app.state.show_window = None
 
     def proxy_root() -> Path:
@@ -568,6 +576,7 @@ def create_app(
     @app.post("/api/sessions/{profile_id}/stop")
     def stop_session(profile_id: str, clear_cache: bool = False) -> dict:
         profile_or_404(profile_id)
+        ws_manager.forget_profile(profile_id)
         return sessions.stop(profile_id, clear_cache=clear_cache)
 
     @app.get("/api/sessions/metrics")
@@ -999,6 +1008,150 @@ def create_app(
             profile_id, op="screenshot", index=index, path=str(path)
         )
 
+    @app.get("/api/workspace/state")
+    def get_workspace_state() -> dict:
+        return {
+            **workspace_store.load(),
+            "dock": ws_manager.status(),
+        }
+
+    @app.put("/api/workspace/state")
+    def update_workspace_state(payload: dict[str, Any]) -> dict:
+        updated = workspace_store.update_state(payload or {})
+        return {
+            **updated,
+            "dock": ws_manager.status(),
+        }
+
+    @app.post("/api/workspace/apps")
+    def add_workspace_app(payload: dict[str, Any]) -> dict:
+        try:
+            entry = workspace_store.add_app(
+                name=str((payload or {}).get("name") or ""),
+                url=str((payload or {}).get("url") or ""),
+                icon=(payload or {}).get("icon"),
+                color=(payload or {}).get("color"),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"app": entry, "state": workspace_store.load()}
+
+    @app.delete("/api/workspace/apps/{app_id}")
+    def delete_workspace_app(app_id: str) -> dict:
+        try:
+            state = workspace_store.delete_app(app_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, "state": state}
+
+    @app.post("/api/workspace/open")
+    def workspace_open_profile(payload: dict[str, Any]) -> dict:
+        profile_id = str((payload or {}).get("profile_id") or "").strip()
+        if not profile_id:
+            raise HTTPException(status_code=400, detail="缺少 profile_id")
+        profile = profile_or_404(profile_id)
+        raw_url = str((payload or {}).get("app_url") or "").strip()
+        if not raw_url:
+            ws_state = workspace_store.load()
+            active = next(
+                (a for a in ws_state["apps"] if a["id"] == ws_state["active_app_id"]),
+                ws_state["apps"][0],
+            )
+            raw_url = active["url"]
+        try:
+            app_url = normalize_start_url(raw_url)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not app_url:
+            raise HTTPException(status_code=400, detail="无效的应用网址")
+
+        current = sessions.status(profile_id)
+        if current.get("status") not in {"launching", "running"}:
+            try:
+                launched = sessions.launch(
+                    profile, app_url=app_url, skip_maximize=True
+                )
+            except SessionError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            return {**launched, "app_url": app_url, "reused": False}
+
+        # Already running: if force_navigate is requested or no tab is on the
+        # target host yet, navigate cleanly without restarting the session.
+        if current.get("status") == "running" and bool(
+            (payload or {}).get("navigate_if_needed", True)
+        ):
+            try:
+                from urllib.parse import urlsplit
+
+                pages = sessions.run_page_op(profile_id, op="list", timeout=8.0)
+                target_host = urlsplit(app_url).netloc.lower()
+                has_target = any(
+                    urlsplit(str(p.get("url") or "")).netloc.lower() == target_host
+                    for p in (pages or [])
+                )
+                if not has_target:
+                    if pages:
+                        sessions.run_page_op(
+                            profile_id,
+                            op="navigate",
+                            index=0,
+                            url=app_url,
+                            timeout=15.0,
+                        )
+                    else:
+                        sessions.open_url(profile_id, app_url)
+            except SessionError:
+                pass
+        return {**current, "app_url": app_url, "reused": True}
+
+    @app.post("/api/workspace/layout")
+    def workspace_sync_layout(payload: dict[str, Any]) -> dict:
+        slots = (payload or {}).get("slots") or []
+        hidden = bool((payload or {}).get("hidden", False))
+        return ws_manager.sync_layout(slots, hidden=hidden)
+
+    @app.post("/api/workspace/hide")
+    def workspace_hide() -> dict:
+        return ws_manager.hide_all()
+
+    @app.post("/api/workspace/profiles/{profile_id}/detach")
+    def workspace_detach_profile(profile_id: str) -> dict:
+        profile_or_404(profile_id)
+        return ws_manager.detach(profile_id)
+
+    @app.post("/api/workspace/profiles/{profile_id}/reload")
+    def workspace_reload_profile(profile_id: str) -> dict:
+        profile_or_404(profile_id)
+        return _page_op_or_409(profile_id, op="reload", index=0)
+
+    @app.post("/api/workspace/profiles/{profile_id}/proxy-bind")
+    def workspace_bind_proxy(profile_id: str, payload: dict[str, Any]) -> dict:
+        profile_or_404(profile_id)
+        patch: dict[str, Any] = {}
+        if "proxy_enabled" in (payload or {}):
+            patch["proxy_enabled"] = bool(payload["proxy_enabled"])
+        if "proxy_mode" in (payload or {}):
+            patch["proxy_mode"] = str(payload["proxy_mode"])
+        if "proxy_subscription_id" in (payload or {}):
+            sub_id = payload["proxy_subscription_id"] or None
+            if sub_id:
+                subscription_or_404(sub_id)
+            patch["proxy_subscription_id"] = sub_id
+        if "proxy_region" in (payload or {}):
+            patch["proxy_region"] = payload["proxy_region"] or None
+        if "proxy_node" in (payload or {}):
+            patch["proxy_node"] = payload["proxy_node"] or None
+        if "cn_direct" in (payload or {}):
+            patch["cn_direct"] = bool(payload["cn_direct"])
+        try:
+            updated = store.update_profile(profile_id, patch)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if updated is None:
+            raise HTTPException(status_code=404, detail="档案不存在")
+        running = sessions.status(profile_id).get("status") in {"launching", "running"}
+        return {"profile": updated, "restart_required": running}
+
     @app.post("/api/window/show")
     def show_window() -> dict:
         """Bring the hidden/minimized desktop window back to the foreground."""
@@ -1015,6 +1168,7 @@ def create_app(
         atexit handlers); without it the mihomo children and browser sessions
         leak. Shared with the tray Exit path via ``core.shutdown``.
         """
+        ws_manager.close()
         spawn_hard_exit(sessions=sessions, proxy_manager=proxy_manager)
         return {"ok": True}
 

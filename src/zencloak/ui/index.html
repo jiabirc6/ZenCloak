@@ -27,6 +27,7 @@
   <script src="app.js" defer></script>
   <script src="file-mode.js" defer></script>
   <script src="url-opener.js" defer></script>
+  <script src="workspace.js" defer></script>
 </head>
 <body>
   <div class="app">
@@ -37,6 +38,15 @@
           <strong>ZenCloak</strong>
           <span id="engineLabel">引擎检测中</span>
         </div>
+      </div>
+      <div class="mode-nav" role="tablist" aria-label="功能区切换">
+        <button id="modeProfilesBtn" class="mode-btn active" type="button" role="tab" aria-selected="true">
+          <i data-lucide="layers"></i><span>档案管理</span>
+        </button>
+        <button id="modeWorkspaceBtn" class="mode-btn" type="button" role="tab" aria-selected="false" title="进入 Muse 应用多开、代理池与多屏工作台">
+          <i data-lucide="layout-grid"></i><span>Muse 工作台</span>
+          <span id="wsRunningBadge" class="mode-badge" hidden>0</span>
+        </button>
       </div>
       <button id="newProfileBtn" class="btn primary">
         <i data-lucide="plus"></i>新建档案
@@ -697,6 +707,209 @@
       </div>
     </div>
   </div>
+  <div id="workspaceShell" class="workspace-shell" hidden>
+    <aside class="ws-rail" aria-label="应用切换">
+      <button id="wsBackBtn" class="ws-rail-btn ws-rail-back" type="button" title="返回指纹档案管理">
+        <i data-lucide="arrow-left"></i>
+      </button>
+      <div class="ws-rail-sep"></div>
+      <div id="wsAppRail" class="ws-app-rail"></div>
+      <button id="wsAddAppBtn" class="ws-rail-btn ws-rail-add" type="button" title="添加自定义应用站点">
+        <i data-lucide="plus"></i>
+      </button>
+      <div class="ws-rail-spacer"></div>
+      <button id="wsToggleHideBtn" class="ws-rail-btn" type="button" title="临时隐藏/恢复内嵌浏览器窗口">
+        <i data-lucide="eye"></i>
+      </button>
+      <button id="wsSettingsBtn" class="ws-rail-btn" type="button" title="外观与偏好设置">
+        <i data-lucide="settings"></i>
+      </button>
+    </aside>
+
+    <div class="ws-body">
+      <header class="ws-topbar">
+        <div class="ws-topbar-left">
+          <div class="ws-app-badge" id="wsActiveAppBadge">
+            <span class="ws-app-dot" id="wsActiveAppDot">M</span>
+            <strong id="wsActiveAppName">Muse</strong>
+          </div>
+          <nav class="ws-subtabs" role="tablist" aria-label="工作台二级菜单">
+            <button class="ws-subtab active" type="button" data-ws-tab="single" role="tab" aria-selected="true">
+              <i data-lucide="message-square"></i><span>应用多开</span>
+            </button>
+            <button class="ws-subtab" type="button" data-ws-tab="proxy" role="tab" aria-selected="false">
+              <i data-lucide="globe"></i><span>代理池</span>
+            </button>
+            <button class="ws-subtab" type="button" data-ws-tab="grid" role="tab" aria-selected="false">
+              <i data-lucide="layout-grid"></i><span>多屏工作台</span>
+            </button>
+          </nav>
+        </div>
+        <div class="ws-topbar-right">
+          <span id="wsActiveAppUrl" class="ws-url-pill">https://muse.ai/</span>
+          <button id="wsNewProfileBtn" class="btn ws-sm-btn" type="button" title="新建一个独立指纹账号档案">
+            <i data-lucide="user-plus"></i>新建账号
+          </button>
+          <button id="wsReturnProfilesBtn" class="btn ws-sm-btn" type="button">
+            <i data-lucide="layers"></i>档案管理
+          </button>
+        </div>
+      </header>
+
+      <!-- Sub-view 1: Single app multi-account view -->
+      <section id="wsViewSingle" class="ws-view ws-single-view">
+        <aside class="ws-account-col">
+          <div class="ws-col-head">
+            <div class="sidebar-search">
+              <i data-lucide="search"></i>
+              <input id="wsAccountSearch" type="search" placeholder="搜索账号 / 标签 / 节点" autocomplete="off">
+            </div>
+            <div id="wsTagChips" class="ws-tag-chips"></div>
+          </div>
+          <div id="wsAccountList" class="ws-account-list"></div>
+        </aside>
+
+        <div class="ws-stage">
+          <div class="ws-stage-head">
+            <div class="ws-stage-title">
+              <span id="wsSingleDot" class="dot"></span>
+              <strong id="wsSingleName">请选择左侧账号</strong>
+              <span id="wsSingleAppTag" class="ws-chip">Muse</span>
+              <span id="wsSingleProxyTag" class="ws-chip muted" hidden>直连</span>
+            </div>
+            <div class="ws-stage-actions">
+              <button id="wsSingleQuickProxyBtn" class="btn ws-sm-btn" type="button" disabled title="切换该账号绑定的代理节点">
+                <i data-lucide="network"></i>换节点
+              </button>
+              <button id="wsSingleReloadBtn" class="btn ws-sm-btn" type="button" disabled title="刷新当前账号页面">
+                <i data-lucide="refresh-cw"></i>刷新
+              </button>
+              <button id="wsSingleDetachBtn" class="btn ws-sm-btn" type="button" disabled title="弹出为独立浏览器窗口">
+                <i data-lucide="external-link"></i>弹出独立窗
+              </button>
+              <button id="wsSingleStopBtn" class="btn ws-sm-btn" type="button" disabled title="停止该账号会话">
+                <i data-lucide="square"></i>停止
+              </button>
+            </div>
+          </div>
+          <div id="wsSingleSlot" class="ws-dock-slot">
+            <div class="ws-slot-placeholder">
+              <i data-lucide="sparkles"></i>
+              <h3>点击左侧任意账号即可直接进入 Muse</h3>
+              <p>自动复用该账号在 ZenCloak 中已配置好的指纹、独立 Mihomo 代理、浏览器扩展与登录状态。</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Sub-view 2: Proxy pool management & account binding -->
+      <section id="wsViewProxy" class="ws-view ws-proxy-view" hidden>
+        <aside class="ws-proxy-col">
+          <div class="ws-panel-card">
+            <div class="ws-panel-title">
+              <strong>全局代理池</strong>
+              <span id="wsPoolSummary" class="muted">复用 ZenCloak 内置 Mihomo</span>
+            </div>
+            <div class="ws-import-box">
+              <input id="wsSubName" type="text" placeholder="代理池名称（可选，如 cc）">
+              <textarea id="wsSubSource" rows="2" placeholder="粘贴订阅 URL（https://...）或单行/多行节点链接（vless/hy2/ss/socks5...）"></textarea>
+              <button id="wsSubImportBtn" class="btn primary" type="button">
+                <i data-lucide="plus"></i>导入代理池
+              </button>
+            </div>
+          </div>
+          <div id="wsPoolList" class="ws-pool-list"></div>
+        </aside>
+
+        <div class="ws-proxy-main">
+          <div class="ws-panel-card ws-nodes-card">
+            <div class="ws-panel-title">
+              <div>
+                <strong id="wsSelectedPoolName">节点列表</strong>
+                <span id="wsSelectedPoolMeta" class="muted"></span>
+              </div>
+              <div class="inline-row">
+                <input id="wsNodeFilter" type="search" placeholder="按地区/关键词过滤，如 美国|日本" style="width:210px">
+                <button id="wsPoolTestBtn" class="btn ws-sm-btn" type="button">
+                  <i data-lucide="gauge"></i>批量测速
+                </button>
+                <button id="wsPoolRefreshBtn" class="btn ws-sm-btn" type="button">
+                  <i data-lucide="refresh-cw"></i>刷新订阅
+                </button>
+              </div>
+            </div>
+            <div id="wsPoolNodes" class="ws-pool-nodes"></div>
+          </div>
+
+          <div class="ws-panel-card ws-bindings-card">
+            <div class="ws-panel-title">
+              <div>
+                <strong>账号代理池分配</strong>
+                <span class="muted">每个账号独立走专属 Mihomo 端口，互不串线</span>
+              </div>
+            </div>
+            <div id="wsProxyBindings" class="ws-proxy-bindings"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Sub-view 3: Multi-screen workbench (2 / 4 split) -->
+      <section id="wsViewGrid" class="ws-view ws-grid-view" hidden>
+        <div class="ws-grid-bar">
+          <div class="ws-grid-bar-left">
+            <strong>多屏工作台</strong>
+            <span class="muted">同屏运行多个独立指纹与独立代理账号，互不串号</span>
+          </div>
+          <div class="ws-grid-bar-right">
+            <div class="ws-seg" role="group" aria-label="分屏数量">
+              <button id="wsGrid2Btn" class="ws-seg-btn active" type="button" data-grid-mode="2">
+                <i data-lucide="columns-2"></i>2 分屏
+              </button>
+              <button id="wsGrid4Btn" class="ws-seg-btn" type="button" data-grid-mode="4">
+                <i data-lucide="layout-grid"></i>4 分屏
+              </button>
+            </div>
+            <button id="wsGridClearBtn" class="btn ws-sm-btn" type="button" title="清空所有格子（不停止后台账号）">
+              <i data-lucide="eraser"></i>清空布局
+            </button>
+          </div>
+        </div>
+        <div id="wsGridContainer" class="ws-grid-container cols-2"></div>
+      </section>
+    </div>
+  </div>
+
+  <!-- Add custom workspace app modal -->
+  <div id="wsAddAppModal" class="modal-backdrop" hidden>
+    <div class="modal">
+      <div class="modal-head">
+        <h2>添加自定义应用站点</h2>
+        <button id="wsAddAppCloseBtn" class="btn" type="button"><i data-lucide="x"></i>关闭</button>
+      </div>
+      <div class="modal-body">
+        <div class="field full">
+          <label for="wsNewAppName">应用名称</label>
+          <input id="wsNewAppName" type="text" placeholder="例如：Perplexity / 豆包 / Notion" maxlength="32">
+        </div>
+        <div class="field full">
+          <label for="wsNewAppUrl">应用网址</label>
+          <input id="wsNewAppUrl" type="url" placeholder="https://...">
+        </div>
+        <div class="field">
+          <label for="wsNewAppIcon">图标字样（1~2 字）</label>
+          <input id="wsNewAppIcon" type="text" placeholder="留空自动取首字" maxlength="2">
+        </div>
+        <div class="field">
+          <label for="wsNewAppColor">主题色</label>
+          <input id="wsNewAppColor" type="color" value="#138271">
+        </div>
+        <div class="modal-actions">
+          <button id="wsAddAppSaveBtn" class="btn primary" type="button"><i data-lucide="plus"></i>添加应用</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" role="status"></div>
 </body>
 </html>

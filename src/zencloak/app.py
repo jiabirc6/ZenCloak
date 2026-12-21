@@ -20,6 +20,7 @@ from zencloak.core.profiles import ProfileStore
 from zencloak.core.sessions import SessionManager
 from zencloak.core.shutdown import configure as configure_shutdown_log
 from zencloak.core.shutdown import hard_exit, stop_everything
+from zencloak.core.workspace import WorkspaceManager
 
 
 def _free_port() -> int:
@@ -119,7 +120,7 @@ def _show_already_running() -> None:
         pass
 
 
-def _build_tray(window, sessions, server, proxy_manager=None):
+def _build_tray(window, sessions, server, proxy_manager=None, workspace_manager=None):
     """Create a system-tray icon whose Exit item fully terminates ZenCloak."""
     try:
         import pystray
@@ -143,6 +144,11 @@ def _build_tray(window, sessions, server, proxy_manager=None):
             window.show()
         except Exception:
             pass
+        if workspace_manager is not None:
+            try:
+                workspace_manager.set_tray_hidden(False)
+            except Exception:
+                pass
 
     icon_path = Path(__file__).parent / "ui" / "assets" / "zencloak-icon.png"
     try:
@@ -219,12 +225,17 @@ def main(argv: list[str] | None = None) -> None:
         data_root=store.data_dir,
         proxy_manager=proxy_manager,
     )
+    workspace_manager = WorkspaceManager(
+        data_root=store.data_dir,
+        start_watcher=not args.headless_ui,
+    )
     api_token = args.api_token or secrets.token_urlsafe(32)
     app = create_app(
         store,
         sessions,
         api_token=api_token,
         proxy_manager=proxy_manager,
+        workspace_manager=workspace_manager,
     )
     port = args.port or _free_port()
     url = f"http://127.0.0.1:{port}"
@@ -262,6 +273,7 @@ def main(argv: list[str] | None = None) -> None:
 
                     hwnd = ctypes.windll.user32.FindWindowW(None, "ZenCloak")
                     if hwnd:
+                        workspace_manager.set_host_hwnd(int(hwnd))
                         # COLORREF is 0x00BBGGRR; #eaf4f6 -> 0x00f6f4ea
                         color = ctypes.c_int(0x00F6F4EA)
                         ctypes.windll.dwmapi.DwmSetWindowAttribute(
@@ -281,14 +293,24 @@ def main(argv: list[str] | None = None) -> None:
                     window.show()
                 except Exception:
                     pass
+                try:
+                    workspace_manager.set_tray_hidden(False)
+                except Exception:
+                    pass
 
             app.state.show_window = _show_main_window
 
-            tray = _build_tray(window, sessions, server, proxy_manager)
+            tray = _build_tray(
+                window, sessions, server, proxy_manager, workspace_manager
+            )
             if tray is not None:
                 tray.run_detached()
 
             def _hide_to_tray() -> bool:
+                try:
+                    workspace_manager.set_tray_hidden(True)
+                except Exception:
+                    pass
                 try:
                     window.hide()
                 except Exception:
@@ -302,6 +324,10 @@ def main(argv: list[str] | None = None) -> None:
     finally:
         # wait=True here: this is the normal exit path, not a hard os._exit,
         # so session threads get a chance to close their browsers.
+        try:
+            workspace_manager.close()
+        except Exception:
+            pass
         stop_everything(sessions, proxy_manager, server, wait=True)
         thread.join(timeout=5)
         try:

@@ -254,6 +254,7 @@ async function loadProfiles() {
   renderTagFilter();
   renderProfileList();
   renderForm();
+  window.dispatchEvent(new CustomEvent("zencloak:state", { detail: { kind: "profiles" } }));
 }
 
 function renderProfileList() {
@@ -684,6 +685,7 @@ async function loadSubscriptions() {
     state.subscriptions = [];
   }
   renderSubscriptionOptions();
+  window.dispatchEvent(new CustomEvent("zencloak:state", { detail: { kind: "subscriptions" } }));
 }
 
 async function loadNodes(subscriptionId) {
@@ -978,6 +980,7 @@ async function loadSessions() {
   }
   updateProfileStatuses();
   renderSessionControls();
+  window.dispatchEvent(new CustomEvent("zencloak:state", { detail: { kind: "sessions" } }));
 }
 
 function renderSessionControls() {
@@ -2041,5 +2044,15 @@ async function init() {
   }
   setInterval(loadSessions, 2000);
 }
+
+window.__zencloak = {
+  state,
+  api,
+  toast,
+  statusOf,
+  loadProfiles,
+  loadSessions,
+  loadSubscriptions,
+};
 
 init();
