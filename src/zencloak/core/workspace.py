@@ -320,6 +320,8 @@ _WM_ACTIVATE = 0x0006
 _WM_SETFOCUS = 0x0007
 _WM_ERASEBKGND = 0x0014
 _WM_WINDOWPOSCHANGED = 0x0047
+_WM_IME_SETCONTEXT = 0x0281
+_ISC_SHOWUICOMPOSITIONWINDOW = 0x80000000
 _WA_ACTIVE = 1
 _WS_TABSTOP = 0x00010000
 
@@ -563,6 +565,12 @@ class Win32WindowBackend:
             def _wndproc(hwnd: int, msg: int, wparam: int, lparam: int) -> int:
                 if msg == _WM_ERASEBKGND:
                     return 1
+                if msg == _WM_IME_SETCONTEXT:
+                    # Hide Windows' legacy default IME composition popup box
+                    # (the retro green-arrow box) while keeping TSF candidate
+                    # bar and Chinese commit intact.
+                    lparam &= ~_ISC_SHOWUICOMPOSITIONWINDOW
+                    return self._user32.DefWindowProcW(hwnd, msg, wparam, lparam)
                 res = self._user32.DefWindowProcW(hwnd, msg, wparam, lparam)
                 if msg == _WM_ACTIVATE and (wparam & 0xFFFF) != 0:
                     self._focus_embedded_chrome(hwnd)
