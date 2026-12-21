@@ -128,11 +128,32 @@ def _build_tray(window, sessions, server, proxy_manager=None, workspace_manager=
     except Exception:
         return None
 
+    icon_holder: list = []
+
+    def _dismiss_tray() -> None:
+        if not icon_holder:
+            return
+        ic = icon_holder[0]
+        try:
+            ic.visible = False
+        except Exception:
+            pass
+        try:
+            ic.stop()
+        except Exception:
+            pass
+
     def _quit() -> None:
         # Logs on entry so a stuck exit is distinguishable from a tray click
         # that never arrived: if shutdown.log has no "tray exit" line, the
         # callback was not called at all.
         _trace_shutdown("tray Exit menu clicked")
+        if workspace_manager is not None:
+            try:
+                workspace_manager.close()
+            except Exception:
+                pass
+        _dismiss_tray()
         hard_exit(sessions, proxy_manager, server)
 
     def _show_window() -> None:
@@ -159,7 +180,9 @@ def _build_tray(window, sessions, server, proxy_manager=None, workspace_manager=
         pystray.MenuItem("显示 ZenCloak", lambda: _show_window(), default=True),
         pystray.MenuItem("退出 ZenCloak", lambda: _quit()),
     )
-    return pystray.Icon("zencloak", image, "ZenCloak", menu)
+    icon = pystray.Icon("zencloak", image, "ZenCloak", menu)
+    icon_holder.append(icon)
+    return icon
 
 
 class ApiBridge:
@@ -304,6 +327,17 @@ def main(argv: list[str] | None = None) -> None:
                 window, sessions, server, proxy_manager, workspace_manager
             )
             if tray is not None:
+                def _remove_tray_icon() -> None:
+                    try:
+                        tray.visible = False
+                    except Exception:
+                        pass
+                    try:
+                        tray.stop()
+                    except Exception:
+                        pass
+
+                app.state.remove_tray = _remove_tray_icon
                 tray.run_detached()
 
             def _hide_to_tray() -> bool:
@@ -328,6 +362,12 @@ def main(argv: list[str] | None = None) -> None:
             workspace_manager.close()
         except Exception:
             pass
+        remove_tray = getattr(app.state, "remove_tray", None)
+        if remove_tray is not None:
+            try:
+                remove_tray()
+            except Exception:
+                pass
         stop_everything(sessions, proxy_manager, server, wait=True)
         thread.join(timeout=5)
         try:

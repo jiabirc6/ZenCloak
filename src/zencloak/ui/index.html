@@ -43,8 +43,8 @@
         <button id="modeProfilesBtn" class="mode-btn active" type="button" role="tab" aria-selected="true">
           <i data-lucide="layers"></i><span>档案管理</span>
         </button>
-        <button id="modeWorkspaceBtn" class="mode-btn" type="button" role="tab" aria-selected="false" title="进入 Muse 应用多开、代理池与多屏工作台">
-          <i data-lucide="layout-grid"></i><span>Muse 工作台</span>
+        <button id="modeWorkspaceBtn" class="mode-btn" type="button" role="tab" aria-selected="false" title="进入工作台（应用多开、代理池与多屏工作台）">
+          <i data-lucide="layout-grid"></i><span>工作台</span>
           <span id="wsRunningBadge" class="mode-badge" hidden>0</span>
         </button>
       </div>
@@ -764,6 +764,7 @@
               <i data-lucide="search"></i>
               <input id="wsAccountSearch" type="search" placeholder="搜索账号 / 标签 / 节点" autocomplete="off">
             </div>
+            <div id="wsRunningSummary" class="ws-running-summary"></div>
             <div id="wsTagChips" class="ws-tag-chips"></div>
           </div>
           <div id="wsAccountList" class="ws-account-list"></div>

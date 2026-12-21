@@ -652,6 +652,41 @@ class WorkspaceManager:
         self._host_hwnd = found
         return found
 
+    def resolve_launch_bounds(
+        self,
+        slot: dict[str, Any] | None,
+    ) -> tuple[int, int, int, int] | None:
+        """Compute physical screen bounds for an incoming slot and pre-register it."""
+        if not isinstance(slot, dict):
+            return None
+        pid = str(slot.get("profile_id") or "").strip()
+        w = float(slot.get("width") or 0)
+        h = float(slot.get("height") or 0)
+        if not pid or w < 40 or h < 40:
+            return None
+        spec = SlotSpec(
+            profile_id=pid,
+            x=float(slot.get("x") or 0),
+            y=float(slot.get("y") or 0),
+            width=w,
+            height=h,
+            dpr=float(slot.get("dpr") or 1.0),
+        )
+        with self._lock:
+            self._slots[pid] = spec
+            self._hidden = False
+            host_hwnd = self._resolve_host_hwnd_unlocked()
+            geom = self._backend.get_host_geometry(host_hwnd) if host_hwnd else None
+            if geom is None:
+                scale = spec.dpr if spec.dpr > 0 else 1.0
+                return (
+                    round(spec.x * scale),
+                    round(spec.y * scale),
+                    max(320, round(spec.width * scale)),
+                    max(240, round(spec.height * scale)),
+                )
+            return compute_physical_rect(spec, geom)
+
     def sync_layout(
         self,
         slots: list[dict[str, Any]],

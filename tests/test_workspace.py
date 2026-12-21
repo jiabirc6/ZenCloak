@@ -294,10 +294,14 @@ def test_workspace_api_routes(tmp_path: Path) -> None:
         r = client.delete(f"/api/workspace/apps/{custom_id}")
         assert r.status_code == 200
 
-        # 2. Open profile in workspace app mode
+        # 2. Open profile in workspace app mode with target slot rect
         r = client.post(
             "/api/workspace/open",
-            json={"profile_id": profile["id"], "app_url": "https://muse.ai/"},
+            json={
+                "profile_id": profile["id"],
+                "app_url": "https://muse.ai/",
+                "slot": {"x": 280, "y": 56, "width": 700, "height": 680, "dpr": 1.25},
+            },
         )
         assert r.status_code == 200
         assert r.json()["reused"] is False
@@ -311,7 +315,12 @@ def test_workspace_api_routes(tmp_path: Path) -> None:
             if sessions.status(profile["id"])["status"] == "running":
                 break
             time.sleep(0.05)
-        assert any("--app=https://muse.ai/" in kw.get("args", []) for kw in captured_kwargs)
+        assert captured_kwargs, "launcher was not invoked"
+        launch_kw = captured_kwargs[0]
+        assert "--app=https://muse.ai/" in launch_kw.get("args", [])
+        assert "--window-position=-32000,-32000" in launch_kw.get("args", [])
+        assert any(a.startswith("--window-size=") for a in launch_kw.get("args", []))
+        assert launch_kw.get("viewport") is None
 
         # 3. Reload & dock layout & hide & detach
         r = client.post(f"/api/workspace/profiles/{profile['id']}/reload")

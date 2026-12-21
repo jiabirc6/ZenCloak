@@ -116,6 +116,7 @@ class SessionManager:
         profile: dict,
         app_url: str | None = None,
         skip_maximize: bool = False,
+        initial_bounds: tuple[int, int, int, int] | None = None,
     ) -> dict:
         profile_id = profile["id"]
         with self._lock:
@@ -136,6 +137,7 @@ class SessionManager:
                 "closer": None,
                 "app_url": app_url,
                 "skip_maximize": bool(skip_maximize or app_url),
+                "initial_bounds": initial_bounds,
             }
             self._sessions[profile_id] = session
         thread = threading.Thread(
@@ -268,6 +270,7 @@ class SessionManager:
             "set_bounds",
             "reload",
             "navigate",
+            "clear_viewport",
         }:
             raise SessionError(f"未知页面操作: {op}")
         with self._lock:
@@ -328,19 +331,28 @@ class SessionManager:
             with self._lock:
                 session["cdp_port"] = cdp_port
             kernel = profile.get("kernel", "cloak")
-            if kernel in {"cloak", "chrome", "chromium"}:
-                write_native_preferences(
-                    self._profile_dir(profile),
-                    enforce_webrtc_fail_closed=bool(proxy_server or profile.get("proxy")),
-                    locale=profile.get("locale"),
-                    profile_name=profile.get("name"),
-                )
-            closer = None
             app_url = session.get("app_url")
+            initial_bounds = session.get("initial_bounds")
+            if kernel in {"cloak", "chrome", "chromium"}:
+                pref_kwargs: dict[str, Any] = {
+                    "enforce_webrtc_fail_closed": bool(proxy_server or profile.get("proxy")),
+                    "locale": profile.get("locale"),
+                    "profile_name": profile.get("name"),
+                }
+                if app_url and initial_bounds is not None:
+                    pref_kwargs["window_bounds"] = initial_bounds
+                write_native_preferences(self._profile_dir(profile), **pref_kwargs)
+            closer = None
             skip_maximize = bool(session.get("skip_maximize"))
             if kernel == "cloak":
                 launch_kwargs = (
-                    self._build_launch_kwargs(profile, proxy_server, cdp_port, app_url=app_url)
+                    self._build_launch_kwargs(
+                        profile,
+                        proxy_server,
+                        cdp_port,
+                        app_url=app_url,
+                        initial_bounds=initial_bounds,
+                    )
                     if app_url
                     else self._build_launch_kwargs(profile, proxy_server, cdp_port)
                 )
@@ -356,7 +368,14 @@ class SessionManager:
                     ext_dir = None
                 context, closer = (
                     launch_extra_kernel(
-                        kernel, profile, self.data_root, proxy_server, cdp_port, ext_dir, app_url=app_url
+                        kernel,
+                        profile,
+                        self.data_root,
+                        proxy_server,
+                        cdp_port,
+                        ext_dir,
+                        app_url=app_url,
+                        initial_bounds=initial_bounds,
                     )
                     if app_url
                     else launch_extra_kernel(
@@ -677,6 +696,7 @@ class SessionManager:
         proxy_server: str | None = None,
         cdp_port: int | None = None,
         app_url: str | None = None,
+        initial_bounds: tuple[int, int, int, int] | None = None,
     ) -> dict:
         args = [
             f"--fingerprint={profile['seed']}",
@@ -693,6 +713,13 @@ class SessionManager:
         ]
         if app_url:
             args.append(f"--app={app_url}")
+            if initial_bounds is not None:
+                _, _, bw, bh = initial_bounds
+                # Spawn off-screen so the user never sees a full-screen flash
+                # before the 30ms workspace watcher docks it borderless into
+                # the target slot.
+                args.append("--window-position=-32000,-32000")
+                args.append(f"--window-size={max(320, int(bw))},{max(240, int(bh))}")
         else:
             args.append("--start-maximized")
         if cdp_port:
@@ -708,6 +735,11 @@ class SessionManager:
             "human_preset": profile["human_preset"],
             "accept_downloads": True,
         }
+        if app_url:
+            # CloakBrowser defaults to a fixed viewport when viewport is unset,
+            # which clips half the page inside narrower workspace/split slots.
+            # Passing None enables no_viewport=True so pages reflow cleanly.
+            kwargs["viewport"] = None
         downloads_dir = self._downloads_dir(profile)
         downloads_dir.mkdir(parents=True, exist_ok=True)
         kwargs["downloads_path"] = str(downloads_dir)
@@ -952,6 +984,15 @@ class SessionManager:
                     raise SessionError("仅支持 http/https URL")
                 page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
                 return {"ok": True, "url": page.url}
+            if op == "clear_viewport":
+                if hasattr(context, "new_cdp_session"):
+                    cdp = context.new_cdp_session(page)
+                    try:
+                        cdp.send("Emulation.clearDeviceMetricsOverride")
+                        return {"ok": True}
+                    finally:
+                        cdp.detach()
+                return {"ok": False}
             if op == "set_bounds":
                 bounds = item.get("bounds") or {}
                 if not hasattr(context, "new_cdp_session"):

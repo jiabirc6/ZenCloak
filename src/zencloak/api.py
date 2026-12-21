@@ -1066,17 +1066,30 @@ def create_app(
             raise HTTPException(status_code=400, detail="无效的应用网址")
 
         current = sessions.status(profile_id)
+        slot_payload = (payload or {}).get("slot")
+        if isinstance(slot_payload, dict):
+            slot_payload = {**slot_payload, "profile_id": profile_id}
+        initial_bounds = ws_manager.resolve_launch_bounds(slot_payload)
+
         if current.get("status") not in {"launching", "running"}:
             try:
                 launched = sessions.launch(
-                    profile, app_url=app_url, skip_maximize=True
+                    profile,
+                    app_url=app_url,
+                    skip_maximize=True,
+                    initial_bounds=initial_bounds,
                 )
             except SessionError as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             return {**launched, "app_url": app_url, "reused": False}
 
-        # Already running: if force_navigate is requested or no tab is on the
-        # target host yet, navigate cleanly without restarting the session.
+        # Already running: unlock any fixed Playwright viewport so it reflows
+        # cleanly inside the workspace slot, and navigate if needed.
+        if current.get("status") == "running":
+            try:
+                sessions.run_page_op(profile_id, op="clear_viewport", index=0, timeout=5.0)
+            except SessionError:
+                pass
         if current.get("status") == "running" and bool(
             (payload or {}).get("navigate_if_needed", True)
         ):
@@ -1169,6 +1182,12 @@ def create_app(
         leak. Shared with the tray Exit path via ``core.shutdown``.
         """
         ws_manager.close()
+        remove_tray = getattr(app.state, "remove_tray", None)
+        if remove_tray is not None:
+            try:
+                remove_tray()
+            except Exception:
+                pass
         spawn_hard_exit(sessions=sessions, proxy_manager=proxy_manager)
         return {"ok": True}
 

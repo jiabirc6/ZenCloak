@@ -107,6 +107,7 @@ def write_native_preferences(
     enforce_webrtc_fail_closed: bool = False,
     locale: str | None = None,
     profile_name: str | None = None,
+    window_bounds: tuple[int, int, int, int] | None = None,
 ) -> None:
     """Persist fail-closed WebRTC, language, and avatar name in Chromium Preferences."""
     profile_dir.mkdir(parents=True, exist_ok=True)
@@ -149,6 +150,22 @@ def write_native_preferences(
             prof = {}
             prefs["profile"] = prof
         prof["name"] = profile_name.strip()[:64]
+
+    if window_bounds is not None:
+        left, top, width, height = window_bounds
+        browser = prefs.get("browser")
+        if not isinstance(browser, dict):
+            browser = {}
+            prefs["browser"] = browser
+        placement = browser.get("window_placement")
+        if not isinstance(placement, dict):
+            placement = {}
+            browser["window_placement"] = placement
+        placement["maximized"] = False
+        placement["left"] = int(left)
+        placement["top"] = int(top)
+        placement["right"] = int(left + max(200, width))
+        placement["bottom"] = int(top + max(200, height))
 
     pref_path.write_text(json.dumps(prefs, ensure_ascii=False), encoding="utf-8")
 

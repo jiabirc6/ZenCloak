@@ -226,8 +226,30 @@
     if (ws.active && ws.overlayLocks === 0) scheduleDockSync(true);
   }
 
-  async function openProfileInWorkspace(profileId, navigateIfNeeded = true) {
+  function measureSlotRect(profileId, gridIndex = null) {
+    const dpr = window.devicePixelRatio || 1;
+    let box = null;
+    if (gridIndex !== null && gridIndex !== undefined) {
+      box = document.querySelector(`.ws-grid-slot-body[data-slot-index="${gridIndex}"]`);
+    } else if (ws.activeSubtab === "single") {
+      box = $("wsSingleSlot");
+    }
+    if (!box) return null;
+    const rect = box.getBoundingClientRect();
+    if (rect.width < 60 || rect.height < 60) return null;
+    return {
+      profile_id: profileId,
+      x: rect.left,
+      y: rect.top,
+      width: rect.width,
+      height: rect.height,
+      dpr,
+    };
+  }
+
+  async function openProfileInWorkspace(profileId, navigateIfNeeded = true, gridIndex = null) {
     const app = activeApp();
+    const slotRect = measureSlotRect(profileId, gridIndex);
     try {
       const res = await api("/api/workspace/open", {
         method: "POST",
@@ -235,14 +257,16 @@
           profile_id: profileId,
           app_url: app.url,
           navigate_if_needed: navigateIfNeeded,
+          slot: slotRect,
         }),
       });
       await core().loadSessions();
       renderAll();
       scheduleDockSync(true);
-      // Re-sync after a moment to catch newly created Chromium windows
-      setTimeout(() => scheduleDockSync(true), 900);
-      setTimeout(() => scheduleDockSync(true), 2200);
+      // Fast follow-up polls to snap newly spawned off-screen windows into the slot
+      setTimeout(() => scheduleDockSync(true), 250);
+      setTimeout(() => scheduleDockSync(true), 700);
+      setTimeout(() => scheduleDockSync(true), 1600);
       if (!res.reused) {
         const p = profileById(profileId);
         toast(`正在启动 ${p ? p.name : "账号"} · ${app.name}`);
@@ -452,6 +476,18 @@
     const listEl = $("wsAccountList");
     if (!listEl) return;
     listEl.innerHTML = "";
+    const all = profiles();
+    const runningCount = all.filter((p) => {
+      const s = statusOf(p.id).status;
+      return s === "running" || s === "launching";
+    }).length;
+    const summaryEl = $("wsRunningSummary");
+    if (summaryEl) {
+      summaryEl.innerHTML = runningCount
+        ? `<span class="ws-live-pill"><span class="ws-pulse-dot"></span>运行中 ${runningCount}</span><span class="muted">共 ${all.length} 个账号</span>`
+        : `<span class="muted">当前无运行中账号 · 共 ${all.length} 个</span>`;
+    }
+
     const items = filteredAccounts();
     if (!items.length) {
       const empty = document.createElement("div");
@@ -463,18 +499,16 @@
 
     for (const p of items) {
       const st = statusOf(p.id).status;
+      const isRunning = st === "running";
+      const isLaunching = st === "launching";
       const card = document.createElement("div");
       card.className =
         "ws-account-card" +
         (ws.singleProfileId === p.id ? " active" : "") +
-        (st === "running" ? " running" : "");
+        (isRunning ? " running" : isLaunching ? " launching" : "");
 
       const top = document.createElement("div");
       top.className = "ws-account-top";
-
-      const dot = document.createElement("span");
-      dot.className = `ws-status-dot ${st}`;
-      top.appendChild(dot);
 
       const colorDot = document.createElement("span");
       colorDot.className = "ws-color-dot";
@@ -492,6 +526,22 @@
         star.textContent = "★";
         top.appendChild(star);
       }
+
+      const pill = document.createElement("span");
+      if (isRunning) {
+        pill.className = "ws-state-pill running";
+        pill.innerHTML = '<span class="ws-pulse-dot"></span>运行中';
+      } else if (isLaunching) {
+        pill.className = "ws-state-pill launching";
+        pill.textContent = "启动中";
+      } else if (st === "error") {
+        pill.className = "ws-state-pill error";
+        pill.textContent = "异常";
+      } else {
+        pill.className = "ws-state-pill stopped";
+        pill.textContent = "未运行";
+      }
+      top.appendChild(pill);
       card.appendChild(top);
 
       const sub = document.createElement("div");
@@ -501,17 +551,12 @@
       proxySpan.textContent = profileProxyLabel(p);
       sub.appendChild(proxySpan);
 
-      const statusSpan = document.createElement("span");
-      statusSpan.className = "ws-meta-state";
-      statusSpan.textContent =
-        st === "running"
-          ? "在线"
-          : st === "launching"
-          ? "启动中..."
-          : st === "error"
-          ? "异常"
-          : "点击进入";
-      sub.appendChild(statusSpan);
+      if (ws.singleProfileId === p.id && isRunning) {
+        const viewing = document.createElement("span");
+        viewing.className = "ws-viewing-tag";
+        viewing.textContent = "当前查看";
+        sub.appendChild(viewing);
+      }
       card.appendChild(sub);
 
       if ((p.tags || []).length) {
@@ -915,11 +960,17 @@
       optEmpty.value = "";
       optEmpty.textContent = `+ 选择格子 ${i + 1} 账号...`;
       sel.appendChild(optEmpty);
-      for (const item of allProfiles) {
+      const sortedForSelect = [...allProfiles].sort((a, b) => {
+        const ra = ["running", "launching"].includes(statusOf(a.id).status) ? 1 : 0;
+        const rb = ["running", "launching"].includes(statusOf(b.id).status) ? 1 : 0;
+        return rb - ra;
+      });
+      for (const item of sortedForSelect) {
         const opt = document.createElement("option");
         opt.value = item.id;
-        const itemStatus = statusOf(item.id).status === "running" ? "● " : "";
-        opt.textContent = `${itemStatus}${item.name} · ${profileProxyLabel(item)}`;
+        const itemSt = statusOf(item.id).status;
+        const prefix = itemSt === "running" ? "🟢 [运行中] " : itemSt === "launching" ? "🟡 [启动中] " : "";
+        opt.textContent = `${prefix}${item.name} · ${profileProxyLabel(item)}`;
         if (item.id === pid) opt.selected = true;
         sel.appendChild(opt);
       }
@@ -942,7 +993,7 @@
         if (ws.overlayLocks > 0) popOverlayLock();
         renderGridView();
         if (chosen) {
-          await openProfileInWorkspace(chosen, true);
+          await openProfileInWorkspace(chosen, true, i);
         } else {
           scheduleDockSync(true);
         }
@@ -1050,7 +1101,7 @@
             <button type="button" class="btn ws-sm-btn primary">启动并贴合</button>
           </div>`;
         body.querySelector("button")?.addEventListener("click", () => {
-          openProfileInWorkspace(p.id, true);
+          openProfileInWorkspace(p.id, true, i);
         });
       }
       cell.appendChild(body);

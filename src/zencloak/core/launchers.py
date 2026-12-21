@@ -145,6 +145,7 @@ def _chrome_kwargs(
     ext_dir: str | None,
     executable_path: str | None = None,
     app_url: str | None = None,
+    initial_bounds: tuple[int, int, int, int] | None = None,
 ) -> dict:
     # Maximize into the real work area: the screen fingerprint (e.g. 1080)
     # disagrees with the actual desktop by the taskbar height, and the
@@ -160,6 +161,10 @@ def _chrome_kwargs(
     ]
     if app_url:
         args.append(f"--app={app_url}")
+        if initial_bounds is not None:
+            _, _, bw, bh = initial_bounds
+            args.append("--window-position=-32000,-32000")
+            args.append(f"--window-size={max(320, int(bw))},{max(240, int(bh))}")
     else:
         args.append("--start-maximized")
     if profile.get("user_agent"):
@@ -204,6 +209,7 @@ def launch_chrome(
     cdp_port: int | None,
     ext_dir: str | None = None,
     app_url: str | None = None,
+    initial_bounds: tuple[int, int, int, int] | None = None,
 ) -> tuple[Any, Callable[[], None]]:
     user_data_dir = str(_profile_dir(data_root, profile))
     chrome_bin = find_system_chrome()
@@ -220,6 +226,7 @@ def launch_chrome(
         ext_dir,
         executable_path=str(chrome_bin),
         app_url=app_url,
+        initial_bounds=initial_bounds,
     )
     pw = sync_playwright().start()
     try:
@@ -237,6 +244,7 @@ def launch_camoufox(
     cdp_port: int | None,
     ext_dir: str | None = None,
     app_url: str | None = None,
+    initial_bounds: tuple[int, int, int, int] | None = None,
 ) -> tuple[Any, Callable[[], None]]:
     try:
         from camoufox.addons import DefaultAddons
@@ -299,10 +307,19 @@ def launch_extra_kernel(
     cdp_port: int | None,
     ext_dir: str | None = None,
     app_url: str | None = None,
+    initial_bounds: tuple[int, int, int, int] | None = None,
 ) -> tuple[Any, Callable[[], None]]:
     adapter = ADAPTERS.get(kernel)
     if adapter is None:
         raise RuntimeError(f"未知内核：{kernel}")
-    if app_url is not None:
-        return adapter(profile, data_root, proxy_server, cdp_port, ext_dir, app_url=app_url)
+    if app_url is not None or initial_bounds is not None:
+        return adapter(
+            profile,
+            data_root,
+            proxy_server,
+            cdp_port,
+            ext_dir,
+            app_url=app_url,
+            initial_bounds=initial_bounds,
+        )
     return adapter(profile, data_root, proxy_server, cdp_port, ext_dir)
