@@ -315,11 +315,11 @@ _WS_EX_TOOLWINDOW = 0x00000080
 _WS_EX_APPWINDOW = 0x00040000
 _WS_EX_NOACTIVATE = 0x08000000
 
+_WM_MOVE = 0x0003
 _WM_ACTIVATE = 0x0006
 _WM_SETFOCUS = 0x0007
 _WM_ERASEBKGND = 0x0014
-_WM_MOUSEACTIVATE = 0x0021
-_MA_ACTIVATE = 1
+_WM_WINDOWPOSCHANGED = 0x0047
 _WA_ACTIVE = 1
 _WS_TABSTOP = 0x00010000
 
@@ -388,38 +388,33 @@ class Win32WindowBackend:
       - Hiding the browser before reparenting into a ``WS_EX_TOOLWINDOW`` clip
         host forces Windows Explorer to immediately drop the stray Chromium
         taskbar icon.
-      - ``ZenCloakClipHost`` forwards ``WM_ACTIVATE`` / ``WM_SETFOCUS`` and
-        attaches its thread input queue (``AttachThreadInput``) to Chromium's
-        UI thread so Windows 11 TSF IMEs (Doubao IME, Microsoft Pinyin, etc.)
-        commit text directly into Chromium's focused input field.
+      - Each ``ZenCloakClipHost`` runs on its own dedicated COM STA thread
+        (``OleInitialize``) so multiple Chromium processes never share or
+        conflict on a single input queue, and forwards ``WM_ACTIVATE``,
+        ``WM_SETFOCUS``, and ``WM_MOVE`` directly to ``Chrome_WidgetWin_1``
+        so Windows 11 TSF IMEs (Doubao IME, Microsoft Pinyin, etc.) track the
+        caret and commit Chinese text reliably.
     """
 
     def __init__(self) -> None:
         self._saved: dict[int, _SavedWindowStyle] = {}
         self._clip_hosts: dict[int, int] = {}  # chrome_hwnd -> clip_host_hwnd
         self._clip_to_chrome: dict[int, int] = {}  # clip_host_hwnd -> chrome_hwnd
-        self._attached_tids: dict[int, int] = {}  # chrome_hwnd -> chrome_tid
-        self._ui_tid: int = 0
+        self._clip_threads: dict[int, tuple[threading.Thread, threading.Event]] = {}
+        self._class_lock = threading.Lock()
         self._class_registered: bool = False
         self._wndproc_ref: Any = None
         self._is_win32 = sys.platform == "win32"
-        self._ui_queue: list[tuple[Any, threading.Event, list[Any]]] = []
-        self._ui_lock = threading.Lock()
-        self._ui_stop = threading.Event()
-        self._ui_thread: threading.Thread | None = None
         if self._is_win32:
             self._user32 = ctypes.windll.user32
             self._kernel32 = ctypes.windll.kernel32
+            self._ole32 = ctypes.windll.ole32
             self._setup_signatures()
-            self._ui_thread = threading.Thread(
-                target=self._ui_pump_loop,
-                name="workspace-clip-ui",
-                daemon=True,
-            )
-            self._ui_thread.start()
+            self._register_clip_class()
         else:
             self._user32 = None
             self._kernel32 = None
+            self._ole32 = None
 
     def _setup_signatures(self) -> None:
         u32 = self._user32
@@ -498,16 +493,12 @@ class Win32WindowBackend:
             ctypes.c_ssize_t,
         ]
         u32.PostMessageW.restype = wintypes.BOOL
-        u32.AttachThreadInput.argtypes = [
-            wintypes.DWORD,
-            wintypes.DWORD,
-            wintypes.BOOL,
-        ]
-        u32.AttachThreadInput.restype = wintypes.BOOL
-        self._kernel32.GetCurrentThreadId.argtypes = []
-        self._kernel32.GetCurrentThreadId.restype = wintypes.DWORD
         self._kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
         self._kernel32.GetModuleHandleW.restype = wintypes.HINSTANCE
+        self._ole32.OleInitialize.argtypes = [wintypes.LPVOID]
+        self._ole32.OleInitialize.restype = ctypes.c_long
+        self._ole32.OleUninitialize.argtypes = []
+        self._ole32.OleUninitialize.restype = None
         u32.SetWindowPos.argtypes = [
             wintypes.HWND,
             wintypes.HWND,
@@ -554,112 +545,45 @@ class Win32WindowBackend:
         chrome_hwnd = self._clip_to_chrome.get(int(clip_hwnd))
         if not chrome_hwnd or not self._user32.IsWindow(chrome_hwnd):
             return
-        self._attach_chrome_input(chrome_hwnd)
-        render_hwnd = self._user32.FindWindowExW(
-            chrome_hwnd, 0, "Chrome_RenderWidgetHostHWND", None
-        )
-        target = int(render_hwnd) if render_hwnd else chrome_hwnd
-        self._user32.SetFocus(target)
+        # Focus Chrome_WidgetWin_1 (NOT Chrome_RenderWidgetHostHWND) so
+        # Chromium's TSFBridgeImpl receives WM_SETFOCUS and binds TSF IME.
+        self._user32.SetFocus(chrome_hwnd)
         self._user32.PostMessageW(chrome_hwnd, _WM_ACTIVATE, _WA_ACTIVE, 0)
 
-    def _attach_chrome_input(self, chrome_hwnd: int) -> None:
-        if not self._ui_tid or not chrome_hwnd:
-            return
-        if chrome_hwnd in self._attached_tids:
-            return
-        chrome_tid = int(
-            self._user32.GetWindowThreadProcessId(chrome_hwnd, None) or 0
-        )
-        if chrome_tid and chrome_tid != self._ui_tid:
-            if self._user32.AttachThreadInput(self._ui_tid, chrome_tid, True):
-                self._attached_tids[chrome_hwnd] = chrome_tid
-
-    def _detach_chrome_input(self, chrome_hwnd: int) -> None:
-        chrome_tid = self._attached_tids.pop(chrome_hwnd, None)
-        if chrome_tid and self._ui_tid and chrome_tid != self._ui_tid:
-            try:
-                self._user32.AttachThreadInput(self._ui_tid, chrome_tid, False)
-            except Exception:  # noqa: BLE001
-                pass
+    def _notify_chrome_moved(self, clip_hwnd: int) -> None:
+        chrome_hwnd = self._clip_to_chrome.get(int(clip_hwnd))
+        if chrome_hwnd and self._user32.IsWindow(chrome_hwnd):
+            self._user32.PostMessageW(chrome_hwnd, _WM_MOVE, 0, 0)
 
     def _register_clip_class(self) -> None:
-        if self._class_registered or _WNDPROC_TYPE is None:
-            return
+        with self._class_lock:
+            if self._class_registered or _WNDPROC_TYPE is None:
+                return
 
-        def _wndproc(hwnd: int, msg: int, wparam: int, lparam: int) -> int:
-            if msg == _WM_ERASEBKGND:
-                return 1
-            if msg == _WM_MOUSEACTIVATE:
-                self._focus_embedded_chrome(hwnd)
-                return _MA_ACTIVATE
-            if msg == _WM_ACTIVATE:
-                if (wparam & 0xFFFF) != 0:
+            def _wndproc(hwnd: int, msg: int, wparam: int, lparam: int) -> int:
+                if msg == _WM_ERASEBKGND:
+                    return 1
+                res = self._user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+                if msg == _WM_ACTIVATE and (wparam & 0xFFFF) != 0:
                     self._focus_embedded_chrome(hwnd)
-                return 0
-            if msg == _WM_SETFOCUS:
-                self._focus_embedded_chrome(hwnd)
-                return 0
-            return self._user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+                elif msg == _WM_SETFOCUS:
+                    self._focus_embedded_chrome(hwnd)
+                elif msg in (_WM_MOVE, _WM_WINDOWPOSCHANGED):
+                    self._notify_chrome_moved(hwnd)
+                return res
 
-        self._wndproc_ref = _WNDPROC_TYPE(_wndproc)
-        wc = _WNDCLASSEXW()
-        wc.cbSize = ctypes.sizeof(_WNDCLASSEXW)
-        wc.lpfnWndProc = ctypes.cast(self._wndproc_ref, ctypes.c_void_p)
-        wc.hInstance = self._kernel32.GetModuleHandleW(None)
-        wc.lpszClassName = _CLIP_HOST_CLASS
-        self._user32.RegisterClassExW(ctypes.byref(wc))
-        self._class_registered = True
-
-    def _ui_pump_loop(self) -> None:
-        self._ui_tid = int(self._kernel32.GetCurrentThreadId())
-        self._register_clip_class()
-        msg = wintypes.MSG()
-        while not self._ui_stop.is_set():
-            # Drain pending Win32 messages for clip-host windows
-            while self._user32.PeekMessageW(ctypes.byref(msg), 0, 0, 0, _PM_REMOVE):
-                self._user32.TranslateMessage(ctypes.byref(msg))
-                self._user32.DispatchMessageW(ctypes.byref(msg))
-            # Execute any queued host-creation / destruction callbacks
-            batch: list[tuple[Any, threading.Event, list[Any]]] = []
-            with self._ui_lock:
-                if self._ui_queue:
-                    batch = self._ui_queue
-                    self._ui_queue = []
-            for fn, ev, out in batch:
-                try:
-                    out.append(fn())
-                except Exception:  # noqa: BLE001
-                    out.append(None)
-                finally:
-                    ev.set()
-            time.sleep(0.015)
-
-        # Tear down remaining clip hosts and thread input links on shutdown
-        for chrome_hwnd in list(self._attached_tids):
-            self._detach_chrome_input(chrome_hwnd)
-        for clip_hwnd in list(self._clip_hosts.values()):
-            try:
-                if self._user32.IsWindow(clip_hwnd):
-                    self._user32.DestroyWindow(clip_hwnd)
-            except Exception:  # noqa: BLE001
-                pass
-        self._clip_hosts.clear()
-        self._clip_to_chrome.clear()
-
-    def _run_on_ui_thread(self, fn: Any, timeout: float = 2.0) -> Any:
-        if not self._is_win32 or self._ui_stop.is_set():
-            return None
-        ev = threading.Event()
-        out: list[Any] = []
-        with self._ui_lock:
-            self._ui_queue.append((fn, ev, out))
-        ev.wait(timeout=timeout)
-        return out[0] if out else None
+            self._wndproc_ref = _WNDPROC_TYPE(_wndproc)
+            wc = _WNDCLASSEXW()
+            wc.cbSize = ctypes.sizeof(_WNDCLASSEXW)
+            wc.lpfnWndProc = ctypes.cast(self._wndproc_ref, ctypes.c_void_p)
+            wc.hInstance = self._kernel32.GetModuleHandleW(None)
+            wc.lpszClassName = _CLIP_HOST_CLASS
+            self._user32.RegisterClassExW(ctypes.byref(wc))
+            self._class_registered = True
 
     def close(self) -> None:
-        self._ui_stop.set()
-        if self._ui_thread is not None:
-            self._ui_thread.join(timeout=1.5)
+        for chrome_hwnd in list(self._clip_threads):
+            self._destroy_clip_host(chrome_hwnd)
 
     def is_window(self, hwnd: int | None) -> bool:
         if not self._is_win32 or not hwnd:
@@ -816,43 +740,86 @@ class Win32WindowBackend:
         if existing and self.is_window(existing):
             return existing
 
-        def _create() -> int | None:
-            ex_style = _WS_EX_TOOLWINDOW
-            style = _WS_POPUP | _WS_CLIPCHILDREN | _WS_CLIPSIBLINGS | _WS_VISIBLE
-            hinst = self._kernel32.GetModuleHandleW(None)
-            clip = self._user32.CreateWindowExW(
-                ex_style,
-                _CLIP_HOST_CLASS if self._class_registered else "Static",
-                "",
-                style,
-                int(left),
-                int(top),
-                max(120, int(width)),
-                max(80, int(height)),
-                int(host_hwnd) if host_hwnd else 0,
-                0,
-                hinst,
-                None,
-            )
-            return int(clip) if clip else None
+        self._register_clip_class()
+        ready = threading.Event()
+        stop_ev = threading.Event()
+        created: list[int | None] = [None]
 
-        clip_hwnd = self._run_on_ui_thread(_create)
+        def _worker() -> None:
+            # Initialize COM STA so Windows 11 TSF IMEs (e.g. Doubao IME)
+            # attach cleanly without falling back to legacy IMM32 popups.
+            ole_ok = self._ole32.OleInitialize(None) >= 0
+            clip = 0
+            try:
+                ex_style = _WS_EX_TOOLWINDOW
+                style = _WS_POPUP | _WS_CLIPCHILDREN | _WS_CLIPSIBLINGS | _WS_VISIBLE
+                hinst = self._kernel32.GetModuleHandleW(None)
+                clip = int(
+                    self._user32.CreateWindowExW(
+                        ex_style,
+                        _CLIP_HOST_CLASS if self._class_registered else "Static",
+                        "",
+                        style,
+                        int(left),
+                        int(top),
+                        max(120, int(width)),
+                        max(80, int(height)),
+                        int(host_hwnd) if host_hwnd else 0,
+                        0,
+                        hinst,
+                        None,
+                    )
+                    or 0
+                )
+                created[0] = clip if clip else None
+                ready.set()
+                if not clip:
+                    return
+                msg = wintypes.MSG()
+                while not stop_ev.is_set():
+                    while self._user32.PeekMessageW(
+                        ctypes.byref(msg), 0, 0, 0, _PM_REMOVE
+                    ):
+                        self._user32.TranslateMessage(ctypes.byref(msg))
+                        self._user32.DispatchMessageW(ctypes.byref(msg))
+                    time.sleep(0.01)
+            finally:
+                if clip and self._user32.IsWindow(clip):
+                    try:
+                        self._user32.DestroyWindow(clip)
+                    except Exception:  # noqa: BLE001
+                        pass
+                if ole_ok:
+                    try:
+                        self._ole32.OleUninitialize()
+                    except Exception:  # noqa: BLE001
+                        pass
+
+        t = threading.Thread(
+            target=_worker,
+            name=f"workspace-clip-{chrome_hwnd}",
+            daemon=True,
+        )
+        t.start()
+        ready.wait(timeout=2.0)
+        clip_hwnd = created[0]
         if clip_hwnd:
             self._clip_hosts[chrome_hwnd] = clip_hwnd
             self._clip_to_chrome[clip_hwnd] = chrome_hwnd
+            self._clip_threads[chrome_hwnd] = (t, stop_ev)
+        else:
+            stop_ev.set()
         return clip_hwnd
 
     def _destroy_clip_host(self, chrome_hwnd: int) -> None:
         clip_hwnd = self._clip_hosts.pop(chrome_hwnd, None)
         if clip_hwnd:
             self._clip_to_chrome.pop(clip_hwnd, None)
-
-        def _destroy() -> None:
-            self._detach_chrome_input(chrome_hwnd)
-            if clip_hwnd and self._user32.IsWindow(clip_hwnd):
-                self._user32.DestroyWindow(clip_hwnd)
-
-        self._run_on_ui_thread(_destroy)
+        pair = self._clip_threads.pop(chrome_hwnd, None)
+        if pair is not None:
+            t, stop_ev = pair
+            stop_ev.set()
+            t.join(timeout=1.5)
 
     def dock_window(
         self,
@@ -912,9 +879,6 @@ class Win32WindowBackend:
             self._set_long(hwnd, _GWL_STYLE, child_style)
             self._set_long(hwnd, _GWL_EXSTYLE, child_exstyle)
             self._user32.SetParent(hwnd, clip_hwnd)
-            # Attach clip_host UI thread input queue to Chromium's UI thread so
-            # Windows 11 TSF IMEs (Doubao / MS Pinyin) commit text properly.
-            self._run_on_ui_thread(lambda: self._attach_chrome_input(hwnd))
 
         # Position and show the hardware-clipping container asynchronously so
         # cross-thread child windows never deadlock on SendMessage.
