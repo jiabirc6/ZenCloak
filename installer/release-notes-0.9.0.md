@@ -16,6 +16,7 @@
 - **彻底修复退出后 `pythonw.exe` 僵尸进程与托盘 `Z` 图标残留**：托盘退出改为立即返回并异步 `window.destroy()` 走完 `main()` 清理，`POST /api/shutdown` 复用同一链路，并加 `10s` `TerminateProcess` 看门狗兜底，消除在 `pystray` Win32 回调中同步调用 `os._exit(0)` 导致的 `ExitProcess` 死锁
 - **彻底修复 `zencloak.lock` 残留弹「已在运行」**：Windows 单实例锁升级为内核级 Named Mutex（`CreateMutexW` + `WAIT_ABANDONED`）
 - **修复视口裁切、跨线程 `GetParent` 空句柄与 TSF 输入法隔离**：`viewport=None` + CDP 清除指标覆盖、`SWP_ASYNCWINDOWPOS`、每窗口独立 COM STA 线程并屏蔽 `ISC_SHOWUICOMPOSITIONWINDOW`
+- **工作台安全与稳定性加固（473 passed）**：补齐 64 位 `GetWindowTextW` 签名与独立 `WinDLL`、`ZenCloakClipHost` 模块级注册与并发锁、先 `SetParent(hwnd, 0)` 脱离再销毁宿主、`GetMessageW` 零空闲唤醒、严格 ID/坐标/代理绑定/`app_url` 校验，并修复 `<select>` `ws.overlayLocks` 泄漏与 ReDoS
 
 ## 已知边界
 
