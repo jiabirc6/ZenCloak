@@ -26,6 +26,7 @@ from .extensions import (
 )
 from .health import PROBE_JS
 from .launchers import launch_extra_kernel
+from .models import normalize_start_url
 from .proxy_runtime import allocate_ports
 from .voices import build_voices_init_script
 from .window import compute_tile_bounds, get_work_area, maximize_profile_window
@@ -255,7 +256,7 @@ class SessionManager:
         url: str | None = None,
         timeout: float = 30.0,
     ) -> dict:
-        """Run a page operation (list/read/screenshot/snapshot/act/locate/set_bounds/reload/navigate) in the session thread.
+        """Run a page operation (list/read/screenshot/snapshot/act/locate/set_bounds/reload/navigate/clear_viewport) in the session thread.
 
         Same threading constraint as run_probe: the session loop owns the
         Playwright context, so operations go through the work queue.
@@ -712,7 +713,11 @@ class SessionManager:
             *build_memory_saver_args(),
         ]
         if app_url:
-            args.append(f"--app={app_url}")
+            clean_app_url = normalize_start_url(app_url)
+            parsed = urlsplit(clean_app_url)
+            if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+                raise SessionError(f"非法应用网址: {app_url!r}")
+            args.append(f"--app={clean_app_url}")
             if initial_bounds is not None:
                 _, _, bw, bh = initial_bounds
                 # Spawn off-screen so the user never sees a full-screen flash

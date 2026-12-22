@@ -18,7 +18,6 @@ import threading
 from ctypes import wintypes
 from pathlib import Path
 
-_ERROR_ALREADY_EXISTS = 183
 _WAIT_OBJECT_0 = 0x00000000
 _WAIT_ABANDONED = 0x00000080
 
@@ -95,7 +94,16 @@ class InstanceLock:
                 kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
                 kernel32.CloseHandle.restype = wintypes.BOOL
                 try:
-                    kernel32.ReleaseMutex(handle)
+                    # Win32 mutexes are thread-owned; ReleaseMutex only
+                    # succeeds on the thread that acquired ownership.
+                    if not kernel32.ReleaseMutex(handle):
+                        import warnings
+
+                        warnings.warn(
+                            f"ReleaseMutex failed (err={ctypes.get_last_error()})",
+                            RuntimeWarning,
+                            stacklevel=2,
+                        )
                 finally:
                     kernel32.CloseHandle(handle)
 

@@ -1,6 +1,6 @@
 # ZenCloak HANDOFF
 
-最后更新：2026-12-21
+最后更新：2026-12-22
 
 > 本文档描述**当前真实状态**。核对方式见下方「如何确认现状」，不要凭本文档下结论。
 
@@ -10,7 +10,7 @@ ZenCloak 是一个基于 CloakBrowser stealth Chromium 的个人指纹浏览器�
 当前处于「可分发、可安装、可维护」阶段，主线是外部评审整改（`docs/REMEDIATION.md`）。
 
 仓库：https://github.com/jiabirc6/ZenCloak
-版本：`0.8.0`
+版本：`0.9.0`
 
 > **开发收尾约定（所有 AI 会话适用）**：完成开发后须 ① 刷新本文件「当前状态 / 已完成 / 未完成」并随代码提交推送 ② 在 Obsidian `E:\obsidian\J-zencloak项目\开发日志.md` 追加本次开发记录（日期 / HEAD / 完成内容 / 测试状态）。
 
@@ -18,17 +18,17 @@ ZenCloak 是一个基于 CloakBrowser stealth Chromium 的个人指纹浏览器�
 
 ```powershell
 cd E:\codex\opencode-zen\zencloak
-python -m pytest tests -q          # 期望 428 passed，约 55 秒
+python -m pytest tests -q          # 期望 473 passed，约 51 秒
 git status --short                 # 期望无输出（工作树干净）
 git log --oneline -5
 ```
 
-## 当前状态（2026-12-21 实测）
+## 当前状态（2026-12-22 实测）
 
 | 项目 | 值 |
 |---|---|
-| 版本 | `0.8.0` |
-| 测试 | ✅ 465 passed（约 66 秒） |
+| 版本 | `0.9.0` |
+| 测试 | ✅ 473 passed（约 51 秒） |
 | 依赖 | cloakbrowser 0.3.31 / playwright 1.60.0 / fastapi 0.141.1 |
 
 ## 已完成
@@ -42,10 +42,12 @@ git log --oneline -5
 - HTTP / SOCKS5 代理 + 内置 Mihomo（订阅、**单行/批量多协议分享链接导入自建节点池 `proxy_uri.py`**、节点测速、出口 IP 检测、**实时外联域名日志查看**、**家宽/动态代理换 IP 回调接口（含 SSRF 拦截）**）
 - 代理密码 DPAPI 加密落盘
 - 一致性预检与启动防呆：出口 IP 地理位置 vs 档案时区/语言一键修正 + 启动前节点地区与时区冲突弹窗提示
-- **Muse 工作台 / 应用多开与多屏工作台（2026-12-21 新增）**：
-  - 左侧功能区增加「档案管理 / Muse 工作台」切换入口；二级菜单包含 **应用多开（单屏）**、**代理池（集中管理订阅/单链节点池、并发测速与多账号一键绑定）**、**多屏工作台（2 分屏 / 4 分屏同屏操作、单格放大/刷新/弹出独立窗）**
-  - 内置 Muse / ChatGPT / Claude / Gemini / X 预设并支持自由添加自定义站点（`WorkspaceStore` 持久化至 `workspace.json`）
-  - 底层采用真指纹浏览器 `--app=<url>` 模式 + Win32 无边框 Owner 贴合引擎（`core/workspace.py`）：100% 保留 CloakBrowser/Chrome 指纹伪装、扩展、已登录 Cookie 与独立 Mihomo 代理；支持 DPI 缩放坐标同步、主窗口拖动/缩放/托盘隐藏自动跟随、以及下拉菜单/弹窗自动避让
+- **彻底修复退出后僵尸进程与托盘图标残留（2026-12-22，v0.9.0）**：托盘退出改为立即隐藏/停止图标并异步调用 `request_quit` → `window.destroy()` 走完 `main()` 清理，`POST /api/shutdown` 在桌面模式下复用同一链路，并新增 `TerminateProcess(GetCurrentProcess(), code)` 64 位安全 `force_exit` 与 `10s` 看门狗兜底（消除在 `pystray` Win32 回调里同步调用 `os._exit(0)` 导致的 `ExitProcess` 死锁）
+- **Windows Named Mutex 单实例锁（`core/lock.py`，v0.9.0）**：由文件锁（`msvcrt.locking`）升级为内核级 `CreateMutexW`（支持 `WAIT_ABANDONED` 接管），避免异常退出后 `zencloak.lock` 残留弹「已在运行」
+- **Muse 工作台 / 应用多开与多屏工作台（2026-12-21，v0.9.0）**：
+  - 左侧功能区增加「档案管理 / 工作台」切换入口；二级菜单包含 **应用多开（单屏）**、**代理池（集中管理订阅/单链节点池、并发测速与多账号一键绑定）**、**多屏工作台（2 分屏 / 4 分屏同屏操作、单格放大/刷新/弹出独立窗）**
+  - 内置 Muse / ChatGPT / Claude / Gemini / X 官方矢量 SVG Logo 预设并支持自由添加/删除自定义站点（`WorkspaceStore` 持久化至 `workspace.json`）
+  - 底层采用真指纹浏览器 `--app=<url>` 离屏无闪烁启动 + `ZenCloakClipHost` DWM 硬件裁剪宿主（`core/workspace.py`）：每窗口独立 COM STA 线程裁掉 30px 标题栏和 7px 边框并隐藏多余任务栏图标；`viewport=None` + CDP 清除指标覆盖修复窄格裁切；100% 保留 CloakBrowser/Chrome 指纹伪装、扩展、已登录 Cookie 与独立 Mihomo 代理；已知 Win11 跨进程 `SetParent` 下豆包输入法仍有候选框位置兼容问题，可随时「弹出独立窗」
 - 多窗口效率工具：每档案实时内存占用统计（`psutil`）、一键「定位窗口」、多窗口平铺（`grid` 网格 / `split-grid` 左控右窗 / 全部最大化，含 Win32 7px DWM 边框补偿）
 - TTS 语音包伪装：按档案语言重写 speechSynthesis 语音列表
 - 指纹体检报告：webdriver / WebRTC / Canvas 噪声 / UA 一键深检
@@ -73,7 +75,7 @@ git log --oneline -5
 
 ### 工程与测试
 
-- 336 个测试通过（后端单测 + UI 冒烟）
+- 473 个测试通过（后端单测 + 退出看门狗/托盘异步回归 + 工作台校验/脱离回归 + UI 冒烟）
 - 统一 ID 校验（`core/identifiers.py`）、统一退出清理（`core/shutdown.py`）
 - DPAPI 错误码修复（`use_last_error=True`）+ 路径穿越堵漏
 - 全部配色收敛为 CSS token（`styles.css` 顶部两套主题变量），

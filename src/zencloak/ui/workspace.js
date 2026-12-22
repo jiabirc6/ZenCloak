@@ -216,6 +216,9 @@
     }
   }
 
+  const openSelectReleasers = new Set();
+  let gradCounter = 0;
+
   function pushOverlayLock() {
     ws.overlayLocks += 1;
     if (ws.active) hideDockNow();
@@ -224,6 +227,13 @@
   function popOverlayLock() {
     ws.overlayLocks = Math.max(0, ws.overlayLocks - 1);
     if (ws.active && ws.overlayLocks === 0) scheduleDockSync(true);
+  }
+
+  function releaseAllSelectLocks() {
+    for (const fn of Array.from(openSelectReleasers)) {
+      fn();
+    }
+    openSelectReleasers.clear();
   }
 
   function measureSlotRect(profileId, gridIndex = null) {
@@ -247,9 +257,28 @@
     };
   }
 
+  let dockPollTimers = [];
+
+  function clearDockPollTimers() {
+    for (const tid of dockPollTimers) clearTimeout(tid);
+    dockPollTimers = [];
+  }
+
+  async function waitForSessionStopped(profileId, timeoutMs = 6000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      await core().loadSessions();
+      const st = statusOf(profileId).status;
+      if (st === "stopped" || st === "error") return true;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    return false;
+  }
+
   async function openProfileInWorkspace(profileId, navigateIfNeeded = true, gridIndex = null) {
     const app = activeApp();
     const slotRect = measureSlotRect(profileId, gridIndex);
+    clearDockPollTimers();
     try {
       const res = await api("/api/workspace/open", {
         method: "POST",
@@ -264,9 +293,11 @@
       renderAll();
       scheduleDockSync(true);
       // Fast follow-up polls to snap newly spawned off-screen windows into the slot
-      setTimeout(() => scheduleDockSync(true), 250);
-      setTimeout(() => scheduleDockSync(true), 700);
-      setTimeout(() => scheduleDockSync(true), 1600);
+      dockPollTimers = [
+        setTimeout(() => scheduleDockSync(true), 250),
+        setTimeout(() => scheduleDockSync(true), 700),
+        setTimeout(() => scheduleDockSync(true), 1600),
+      ];
       if (!res.reused) {
         const p = profileById(profileId);
         toast(`正在启动 ${p ? p.name : "账号"} · ${app.name}`);
@@ -376,8 +407,13 @@
   };
 
   function renderAppBrandIcon(el, app) {
-    const svg = BRAND_LOGOS[app.id];
+    let svg = BRAND_LOGOS[app.id];
     if (svg) {
+      if (svg.includes("zcGemGrad")) {
+        gradCounter += 1;
+        const uid = `zcGemGrad_${gradCounter}`;
+        svg = svg.replace(/zcGemGrad/g, uid);
+      }
       el.classList.add("has-logo");
       el.style.background = "";
       el.innerHTML = svg;
@@ -754,7 +790,7 @@
             </div>
             <div class="ws-pool-card-meta">
               <span>已绑定 ${boundCount} 账号</span>
-              <button type="button" class="ws-link-danger" data-del-sub="${sub.id}">删除</button>
+              <button type="button" class="ws-link-danger" data-del-sub="${escapeHtml(sub.id)}">删除</button>
             </div>`;
           card.addEventListener("click", (ev) => {
             if (ev.target && ev.target.dataset && ev.target.dataset.delSub) return;
@@ -765,7 +801,7 @@
             ev.stopPropagation();
             if (!window.confirm(`删除代理池「${sub.name}」？`)) return;
             try {
-              await api(`/api/proxy/subscriptions/${sub.id}?force=true`, { method: "DELETE" });
+              await api(`/api/proxy/subscriptions/${encodeURIComponent(sub.id)}?force=true`, { method: "DELETE" });
               delete ws.poolNodesCache[sub.id];
               await core().loadSubscriptions();
               await core().loadProfiles();
@@ -801,19 +837,11 @@
     }
 
     const nodes = await ensurePoolNodes(sub.id);
-    const filter = ws.nodeFilter.trim();
-    let regex = null;
-    if (filter) {
-      try {
-        regex = new RegExp(filter, "i");
-      } catch (e) {
-        regex = null;
-      }
-    }
+    const filter = ws.nodeFilter.trim().toLowerCase();
     const visible = nodes.filter((n) => {
       if (!filter) return true;
-      const text = `${n.name} ${n.region || ""} ${n.type || ""}`;
-      return regex ? regex.test(text) : text.toLowerCase().includes(filter.toLowerCase());
+      const text = `${n.name} ${n.region || ""} ${n.type || ""}`.toLowerCase();
+      return text.includes(filter);
     });
 
     if (!visible.length) {
@@ -870,7 +898,7 @@
       const info = document.createElement("div");
       info.className = "ws-bind-info";
       info.innerHTML = `
-        <span class="ws-status-dot ${st}"></span>
+        <span class="ws-status-dot ${escapeHtml(st)}"></span>
         <strong title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</strong>`;
       row.appendChild(info);
 
@@ -938,7 +966,7 @@
             toast("启用代理前请先选择一个代理池", true);
             return;
           }
-          const res = await api(`/api/workspace/profiles/${p.id}/proxy-bind`, {
+          const res = await api(`/api/workspace/profiles/${encodeURIComponent(p.id)}/proxy-bind`, {
             method: "POST",
             body: JSON.stringify({
               proxy_enabled: enabled,
@@ -952,8 +980,9 @@
             toast(`已更新 ${p.name} 节点（重启会话生效）`, false, {
               label: "立即重启",
               onClick: async () => {
-                await api(`/api/sessions/${p.id}/stop`, { method: "POST" });
-                setTimeout(() => openProfileInWorkspace(p.id, true), 900);
+                await api(`/api/sessions/${encodeURIComponent(p.id)}/stop`, { method: "POST" });
+                await waitForSessionStopped(p.id);
+                await openProfileInWorkspace(p.id, true);
               },
             });
           } else {
@@ -984,6 +1013,9 @@
     container.className =
       "ws-grid-container " +
       (ws.expandedSlot !== null ? "expanded-one" : count === 4 ? "cols-4" : "cols-2");
+    // Release any held <select> overlay locks before rebuilding DOM so the
+    // 2s session poll cannot permanently wedge ws.overlayLocks > 0.
+    releaseAllSelectLocks();
     container.innerHTML = "";
 
     const allProfiles = profiles();
@@ -1027,11 +1059,30 @@
         sel.appendChild(opt);
       }
       // Temporarily hide docked native windows while the dropdown is open so
-      // they never cover the native <select> popup list.
-      sel.addEventListener("mousedown", () => pushOverlayLock());
-      sel.addEventListener("blur", () => {
-        if (ws.overlayLocks > 0) popOverlayLock();
+      // they never cover the native <select> popup list. Guarded with a
+      // per-select flag + releaser set so Escape / DOM rebuilds never leak.
+      let selectLockHeld = false;
+      const acquireSelectLock = () => {
+        if (selectLockHeld) return;
+        selectLockHeld = true;
+        openSelectReleasers.add(releaseSelectLock);
+        pushOverlayLock();
+      };
+      const releaseSelectLock = () => {
+        if (!selectLockHeld) return;
+        selectLockHeld = false;
+        openSelectReleasers.delete(releaseSelectLock);
+        popOverlayLock();
+      };
+      sel.addEventListener("mousedown", acquireSelectLock);
+      sel.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape") {
+          releaseSelectLock();
+        } else if (ev.key === " " || ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+          acquireSelectLock();
+        }
       });
+      sel.addEventListener("blur", releaseSelectLock);
       sel.addEventListener("change", async () => {
         const chosen = sel.value || null;
         // Prevent the same profile from occupying two slots at once
@@ -1042,7 +1093,7 @@
         }
         ws.gridSlots[i] = chosen;
         saveWorkspaceState();
-        if (ws.overlayLocks > 0) popOverlayLock();
+        releaseSelectLock();
         renderGridView();
         if (chosen) {
           await openProfileInWorkspace(chosen, true, i);
@@ -1095,9 +1146,9 @@
       detachBtn.addEventListener("click", async () => {
         if (!pid) return;
         try {
+          await api(`/api/workspace/profiles/${encodeURIComponent(pid)}/detach`, { method: "POST" });
           ws.gridSlots[i] = null;
           saveWorkspaceState();
-          await api(`/api/workspace/profiles/${pid}/detach`, { method: "POST" });
           renderGridView();
           scheduleDockSync(true);
           toast(`已将 ${p ? p.name : "账号"} 弹出为独立窗口`);
@@ -1200,7 +1251,8 @@
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   }
 
   function bindWorkspaceEvents() {
@@ -1268,9 +1320,9 @@
       if (!ws.singleProfileId) return;
       const pid = ws.singleProfileId;
       try {
+        await api(`/api/workspace/profiles/${encodeURIComponent(pid)}/detach`, { method: "POST" });
         ws.singleProfileId = null;
         saveWorkspaceState();
-        await api(`/api/workspace/profiles/${pid}/detach`, { method: "POST" });
         renderAll();
         scheduleDockSync(true);
         toast("已弹出为独立浏览器窗口");

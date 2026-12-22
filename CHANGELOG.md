@@ -1,5 +1,43 @@
 # ZenCloak 更新日志
 
+## v0.9.0（2026-12-22）
+
+本轮主线：多应用「工作台」（应用多开 / 代理池 / 2·4 分屏多屏工作台）上线 + Windows 单实例命名互斥体升级 + **彻底根治退出后 `pythonw.exe` 僵尸进程与托盘图标残留** + 双维度代码审查修复（473 项测试通过）。
+
+### 新增功能
+
+- **工作台二级视图（`core/workspace.py`、`/api/workspace/*`、`ui/workspace.js`）**：
+  - 左侧导航顶部新增等宽模式切换：**`档案管理` | `工作台`**
+  - 内置 5 个常用 AI 应用官方矢量 SVG Logo（Muse / ChatGPT / Claude / Gemini / X·Grok），支持自由添加与删除自定义站点（持久化至 `workspace.json`）
+  - 三个子页签：
+    - **应用多开**：单屏账号快速切换 + 右侧一体化圆角舞台卡片（换节点、刷新、弹出独立窗、停止）与绿色「运行中」徽标高亮
+    - **代理池**：集中管理 Mihomo 订阅与单链节点池，支持批量测速与一键为账号绑定/切换代理节点
+    - **多屏工作台**：2 分屏 / 4 分屏网格布局，每槽位可独立选账号、刷新、放大单屏、弹出独立窗与清空；打开下拉/弹窗时自动避让原生浮层
+- **DWM 硬件裁剪宿主容器（`ZenCloakClipHost`）**：
+  - 基于真实 CloakBrowser / Chrome `--app=<url>` 模式离屏无闪烁启动（`--window-position=-32000,-32000` 并清理 `Preferences` 最大化标记），100% 复用既有独立指纹、扩展、Cookie 与 Mihomo 代理出口
+  - 每窗口独立 COM STA 线程（`OleInitialize`）承载 `WS_POPUP | WS_CLIPCHILDREN | WS_EX_TOOLWINDOW` 裁剪宿主，裁掉 Chromium 顶部 30px `--app` 标题栏和 7px 边框并消除多余任务栏图标
+
+### 修复
+
+- **彻底修复点击「退出 ZenCloak」后进程卡死与托盘图标残留**：
+  - 根因：原托盘回调在 `pystray` 的 Win32 `ctypes` 回调线程（`TrackPopupMenuEx` / `DispatchMessageW`）里同步调用 `os._exit(0)`（`ExitProcess`），导致 `ic.stop()` 无法返回收尾，并触发 WebView2 / WinForms / CLR 的 `DLL_PROCESS_DETACH` 死锁（历史 8/8 次托盘退出均残留为 `HasExited=True`、`exit code 0`、1000+ 句柄占用的僵尸进程）
+  - 修复（`app.py`、`api.py`、`core/shutdown.py`）：托盘退出立即隐藏/停止托盘图标并返回，改为异步调度 `request_quit` → `window.destroy()` 正常退出 `webview.start()` 并走完 `main()` 的 `finally` 清理（释放锁、删除 `runtime/api.json`）；`POST /api/shutdown` 在桌面模式下复用同一退出链路；新增 `TerminateProcess(GetCurrentProcess(), code)` 64 位安全 `force_exit` 与 `10s` 退出看门狗兜底
+- **彻底修复 `zencloak.lock` 残留弹「已在运行」**：Windows 单实例锁从文件锁（`msvcrt.locking`）升级为内核级 **Windows Named Mutex**（`CreateMutexW` + `WAIT_ABANDONED` 自动接管）
+- **修复右侧视口裁切**：CloakBrowser 启动显式传 `viewport=None` 并下发 CDP `Emulation.clearDeviceMetricsOverride`
+- **修复跨线程 `SetParent` / `GetParent` 空句柄导致的空白窗或死锁**：防护空句柄并改用 `SWP_ASYNCWINDOWPOS` / `ShowWindowAsync`
+- **v0.9.0 代码审查加固**：
+  - `workspace.py`：补齐 64 位 `GetWindowTextW` 签名、改用独立 `WinDLL(..., use_last_error=True)` 避免污染全局 `ctypes.windll`；`ZenCloakClipHost` 窗口类改为模块级注册 + `_state_lock` 并发保护 + `_wndproc` 异常防护；消息泵由 `PeekMessageW` 100Hz 轮询改为 `GetMessageW` + `PostThreadMessageW(WM_QUIT)` 零空闲唤醒；`forget_profile()`/`close()` 改为先 `SetParent(hwnd, 0)` 脱离再销毁裁剪宿主，防止拆毁活跃 Chromium 子窗口；严格用 `identifiers.is_valid_id()` / `ID_PATTERN_BARE` 校验并过滤 `NaN`/`Inf` 坐标与 `update_state` 非法字段；聚焦改用异步消息通知
+  - `app.py` / `shutdown.py` / `lock.py` / `sessions.py` / `launchers.py`：消除 `exit_watchdog` 与 `delay=0.3` 竞态，托盘销毁改为一次性幂等，`TerminateProcess` 与 `ReleaseMutex` 失败均告警/记录错误码；`SessionManager._build_launch_kwargs` 独立校验 `app_url` scheme 并补齐 `clear_viewport` 文档；明确标注 Camoufox 不支持 `--app` 贴合
+  - `api.py`：版本号复用 `__version__`；删除档案联动清理工作台槽位；`/api/workspace/open` 启动失败回滚槽位并补齐 path 匹配；`DELETE /apps/{id}` 不存在返回 404，非法 `grid_mode`/`slots`/`color`/`proxy-bind`（含缺 `proxy_subscription_id` 或跨池节点）返回 400
+  - `workspace.js`：修复 `<select>` 引发的 `ws.overlayLocks` 永久泄漏（per-select 锁 + `Escape`/DOM 重建统一释放）；节点搜索改用安全子串匹配消除 ReDoS；补齐 `escapeHtml` / `encodeURIComponent` / 唯一 SVG 渐变 ID；`detach` 改为接口成功后再清槽位；代理绑定重启改为轮询等待 `stopped`；清理并发 `dockPollTimers`
+- **改善 Win11 TSF 输入法兼容性**：隔离每窗口独立 COM STA 线程、聚焦 `Chrome_WidgetWin_1` 并屏蔽 `ISC_SHOWUICOMPOSITIONWINDOW` 复古弹窗
+
+### 已知边界
+
+- Windows 11 下跨进程 `SetParent` 裁剪标题栏时，豆包输入法等现代 TSF 输入法仍可能偶发候选框位置或复古弹窗兼容问题；需要 100% 原生输入法体验时可点击工具条「弹出独立窗」。
+
+---
+
 ## v0.8.0（2026-12-11）
 
 本轮主线：官方 Google Chrome 正式版内核接入 + Fail-Closed 防泄漏加固 + 多协议单链节点池与多开窗口管理全面升级（458 项测试通过）。

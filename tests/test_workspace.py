@@ -31,6 +31,8 @@ class FakeWindowBackend:
         self.docked_calls: list[tuple[int, int, int, int, int, int]] = []
         self.hidden_hwnds: list[int] = []
         self.detached_hwnds: list[int] = []
+        self.released_hwnds: list[int] = []
+        self.closed = False
 
     def add_profile_window(self, profile_id: str, hwnd: int) -> None:
         self.profile_hwnds[profile_id] = hwnd
@@ -81,6 +83,12 @@ class FakeWindowBackend:
             return False
         self.detached_hwnds.append(hwnd)
         return True
+
+    def release_window(self, hwnd: int) -> None:
+        self.released_hwnds.append(hwnd)
+
+    def close(self) -> None:
+        self.closed = True
 
 
 def test_workspace_store_defaults_and_persistence(tmp_path: Path) -> None:
@@ -140,30 +148,31 @@ def test_compute_physical_rect_applies_dpi_and_client_origin() -> None:
 
 
 def test_workspace_manager_dock_hide_and_detach(tmp_path: Path) -> None:
+    p1, p2 = "aaaa1111bbbb", "cccc2222dddd"
     backend = FakeWindowBackend()
-    backend.add_profile_window("p1", 2001)
-    backend.add_profile_window("p2", 2002)
+    backend.add_profile_window(p1, 2001)
+    backend.add_profile_window(p2, 2002)
     manager = WorkspaceManager(tmp_path, backend=backend, start_watcher=False)
 
     res = manager.sync_layout(
         [
-            {"profile_id": "p1", "x": 300, "y": 40, "width": 400, "height": 600},
-            {"profile_id": "p2", "x": 700, "y": 40, "width": 400, "height": 600},
+            {"profile_id": p1, "x": 300, "y": 40, "width": 400, "height": 600},
+            {"profile_id": p2, "x": 700, "y": 40, "width": 400, "height": 600},
         ],
         hidden=False,
     )
     assert res["hidden"] is False
-    assert set(res["docked"]) == {"p1", "p2"}
+    assert set(res["docked"]) == {p1, p2}
     assert res["pending"] == []
     assert len(backend.docked_calls) == 2
     assert backend.docked_calls[0] == (2001, 1000, 475, 100, 500, 750)
 
     # Switching to single profile hides the other docked window
     res2 = manager.sync_layout(
-        [{"profile_id": "p1", "x": 300, "y": 40, "width": 800, "height": 600}],
+        [{"profile_id": p1, "x": 300, "y": 40, "width": 800, "height": 600}],
         hidden=False,
     )
-    assert res2["docked"] == ["p1"]
+    assert res2["docked"] == [p1]
     assert 2002 in backend.hidden_hwnds
 
     # Pausing/hiding hides all docked windows
@@ -173,18 +182,19 @@ def test_workspace_manager_dock_hide_and_detach(tmp_path: Path) -> None:
     assert set(backend.hidden_hwnds) == {2001, 2002}
 
     # Detaching restores the standalone window
-    det = manager.detach("p1")
+    det = manager.detach(p1)
     assert det["detached"] is True
     assert backend.detached_hwnds == [2001]
 
 
 def test_workspace_manager_hides_when_host_minimized(tmp_path: Path) -> None:
+    p1 = "aaaa1111bbbb"
     backend = FakeWindowBackend()
-    backend.add_profile_window("p1", 2001)
+    backend.add_profile_window(p1, 2001)
     manager = WorkspaceManager(tmp_path, backend=backend, start_watcher=False)
 
     manager.sync_layout(
-        [{"profile_id": "p1", "x": 100, "y": 50, "width": 500, "height": 500}],
+        [{"profile_id": p1, "x": 100, "y": 50, "width": 500, "height": 500}],
         hidden=False,
     )
     backend.geom = HostGeometry(
@@ -197,11 +207,66 @@ def test_workspace_manager_hides_when_host_minimized(tmp_path: Path) -> None:
         iconic=True,
     )
     res = manager.sync_layout(
-        [{"profile_id": "p1", "x": 100, "y": 50, "width": 500, "height": 500}],
+        [{"profile_id": p1, "x": 100, "y": 50, "width": 500, "height": 500}],
         hidden=False,
     )
     assert res["hidden"] is True
     assert 2001 in backend.hidden_hwnds
+
+
+def test_workspace_manager_validation_and_release(tmp_path: Path) -> None:
+    from zencloak.core.workspace import Win32WindowBackend
+
+    # Non-12-hex IDs and NaN/Inf dimensions must be rejected safely.
+    assert Win32WindowBackend._profile_browser_pids("chrome", tmp_path) == set()
+
+    backend = FakeWindowBackend()
+    p1 = "111122223333"
+    backend.add_profile_window(p1, 4001)
+    manager = WorkspaceManager(tmp_path, backend=backend, start_watcher=False)
+
+    res = manager.sync_layout(
+        [
+            {"profile_id": "chrome", "x": 0, "y": 0, "width": 400, "height": 400},
+            {"profile_id": p1, "x": float("nan"), "y": 0, "width": 400, "height": 400},
+            {"profile_id": p1, "x": 10, "y": 20, "width": 500, "height": 500},
+        ],
+        hidden=False,
+    )
+    assert res["docked"] == [p1]
+
+    manager.forget_profile(p1)
+    assert backend.released_hwnds == [4001]
+
+    manager.sync_layout(
+        [{"profile_id": p1, "x": 10, "y": 20, "width": 500, "height": 500}],
+        hidden=False,
+    )
+    manager.close()
+    assert backend.released_hwnds == [4001, 4001]
+    assert backend.closed is True
+
+
+def test_workspace_store_validation_and_clear_refs(tmp_path: Path) -> None:
+    store = WorkspaceStore(tmp_path)
+    with pytest.raises(ValueError, match="grid_mode"):
+        store.update_state({"grid_mode": "invalid"})
+    with pytest.raises(ValueError, match="颜色"):
+        store.add_app("BadColor", "https://example.com", color="red")
+    with pytest.raises(ValueError, match="未知应用"):
+        store.update_state({"active_app_id": "nope"})
+    with pytest.raises(ValueError, match="未知子页签"):
+        store.update_state({"active_subtab": "invalid"})
+    with pytest.raises(ValueError, match="非法档案"):
+        store.update_state({"single_profile_id": "chrome"})
+
+    store.update_state(
+        {"single_profile_id": "aaaa1111bbbb", "grid_slots": ["aaaa1111bbbb", "cccc2222dddd"]}
+    )
+    store.clear_profile_refs("aaaa1111bbbb")
+    state = store.load()
+    assert state["single_profile_id"] is None
+    assert state["grid_slots"] == [None, "cccc2222dddd", None, None]
 
 
 def test_workspace_api_routes(tmp_path: Path) -> None:
@@ -294,6 +359,11 @@ def test_workspace_api_routes(tmp_path: Path) -> None:
         r = client.delete(f"/api/workspace/apps/{custom_id}")
         assert r.status_code == 200
 
+        # Missing app returns 404; invalid layout / grid_mode return 400
+        assert client.delete("/api/workspace/apps/does-not-exist").status_code == 404
+        assert client.put("/api/workspace/state", json={"grid_mode": "bad"}).status_code == 400
+        assert client.post("/api/workspace/layout", json={"slots": "bad"}).status_code == 400
+
         # 2. Open profile in workspace app mode with target slot rect
         r = client.post(
             "/api/workspace/open",
@@ -353,7 +423,14 @@ def test_workspace_api_routes(tmp_path: Path) -> None:
         assert r.status_code == 200
         assert r.json()["detached"] is True
 
-        # 4. Quick proxy bind
+        # 4. Quick proxy bind validation & happy path
+        assert (
+            client.post(
+                f"/api/workspace/profiles/{profile['id']}/proxy-bind",
+                json={"proxy_enabled": True, "proxy_mode": "mihomo", "proxy_subscription_id": None},
+            ).status_code
+            == 400
+        )
         r = client.post(
             f"/api/workspace/profiles/{profile['id']}/proxy-bind",
             json={"proxy_enabled": True, "cn_direct": True},

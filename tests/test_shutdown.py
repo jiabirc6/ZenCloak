@@ -265,3 +265,159 @@ def test_spawn_hard_exit_traces_the_schedule(traced, monkeypatch):
     monkeypatch.setattr(shutdown_module.threading, "Thread", InlineThread)
     spawn_hard_exit()
     assert "spawn_hard_exit scheduled" in traced.read_text(encoding="utf-8")
+
+
+# ── graceful exit + watchdog fallback ─────────────────────────────────────
+
+
+def test_exit_watchdog_does_not_fire_when_cancelled(monkeypatch):
+    forced: list[int] = []
+    monkeypatch.setattr(shutdown_module, "force_exit", forced.append)
+    cancel = shutdown_module.start_exit_watchdog(timeout=0.5, code=0)
+    cancel.set()
+    import time
+
+    time.sleep(0.1)
+    assert forced == []
+
+
+def test_exit_watchdog_fires_force_exit_on_timeout(traced, monkeypatch):
+    import threading
+
+    done = threading.Event()
+    forced: list[int] = []
+
+    def fake_force_exit(code=0):
+        forced.append(code)
+        done.set()
+
+    monkeypatch.setattr(shutdown_module, "force_exit", fake_force_exit)
+    shutdown_module.start_exit_watchdog(timeout=0.05, code=7)
+    assert done.wait(timeout=1.0)
+    assert forced == [7]
+    assert "exit watchdog expired" in traced.read_text(encoding="utf-8")
+
+
+def test_force_exit_uses_terminate_process_on_win32(monkeypatch):
+    calls: list[tuple] = []
+
+    class FakeKernel32:
+        class _Fn:
+            def __init__(self, fn):
+                self._fn = fn
+                self.argtypes = None
+                self.restype = None
+
+            def __call__(self, *args):
+                return self._fn(*args)
+
+        def __init__(self):
+            self.GetCurrentProcess = self._Fn(lambda: 0xFFFFFFFFFFFFFFFF)
+            self.TerminateProcess = self._Fn(
+                lambda h, code: calls.append(("TerminateProcess", h, code)) or 1
+            )
+
+    monkeypatch.setattr(shutdown_module.sys, "platform", "win32")
+    monkeypatch.setattr(shutdown_module.ctypes, "WinDLL", lambda *a, **k: FakeKernel32())
+    exited: list[int] = []
+    monkeypatch.setattr(shutdown_module.os, "_exit", exited.append)
+
+    shutdown_module.force_exit(0)
+    assert calls == [("TerminateProcess", 0xFFFFFFFFFFFFFFFF, 0)]
+    assert exited == [0]
+
+
+def test_force_exit_falls_back_when_terminate_process_fails(traced, monkeypatch):
+    monkeypatch.setattr(shutdown_module.sys, "platform", "win32")
+
+    def boom(*args, **kwargs):
+        raise OSError("denied")
+
+    monkeypatch.setattr(shutdown_module.ctypes, "WinDLL", boom)
+    exited: list[int] = []
+    monkeypatch.setattr(shutdown_module.os, "_exit", exited.append)
+
+    shutdown_module.force_exit(3)
+    assert exited == [3]
+    assert "TerminateProcess failed" in traced.read_text(encoding="utf-8")
+
+
+def test_shutdown_route_delegates_to_request_quit_when_present(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from zencloak.api import create_app
+    from zencloak.core.profiles import ProfileStore
+    from zencloak.core.sessions import SessionManager
+
+    store = ProfileStore(tmp_path, auto_init=False)
+    sessions = SessionManager(data_root=store.data_dir, window_fixup=lambda seed: None)
+    app = create_app(store, sessions)
+
+    calls: list[tuple] = []
+    app.state.request_quit = lambda source, delay=0.0: calls.append((source, delay))
+
+    def should_not_be_called(**kw):
+        raise AssertionError("spawn_hard_exit should not run when request_quit is set")
+
+    monkeypatch.setattr("zencloak.api.spawn_hard_exit", should_not_be_called)
+
+    client = TestClient(app)
+    response = client.post("/api/shutdown")
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+    assert calls == [("api shutdown", 0.3)]
+
+
+def test_tray_exit_uses_async_on_quit_instead_of_hard_exit(monkeypatch):
+    import sys
+    import types
+
+    from zencloak import app as app_module
+
+    events: list[str] = []
+
+    class FakeIcon:
+        def __init__(self, name, image, title, menu):
+            self.visible = True
+            self.menu = menu
+
+        def stop(self):
+            events.append("icon.stop")
+
+    class FakeMenu:
+        def __init__(self, *items):
+            self.items = items
+
+    class FakeMenuItem:
+        def __init__(self, text, action, default=False):
+            self.text = text
+            self.action = action
+            self.default = default
+
+    fake_pystray = types.SimpleNamespace(
+        Icon=FakeIcon, Menu=FakeMenu, MenuItem=FakeMenuItem
+    )
+    fake_pil = types.SimpleNamespace(
+        Image=types.SimpleNamespace(
+            open=lambda p: object(), new=lambda *a, **k: object()
+        )
+    )
+    monkeypatch.setitem(sys.modules, "pystray", fake_pystray)
+    monkeypatch.setitem(sys.modules, "PIL", fake_pil)
+    monkeypatch.setitem(sys.modules, "PIL.Image", fake_pil.Image)
+    monkeypatch.setattr(
+        app_module,
+        "hard_exit",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not call hard_exit")),
+    )
+
+    icon = app_module._build_tray(
+        window=object(),
+        sessions=object(),
+        server=object(),
+        on_quit=lambda src: events.append(f"on_quit:{src}"),
+    )
+    exit_item = next(item for item in icon.menu.items if "退出" in item.text)
+    exit_item.action()
+    assert icon.visible is False
+    assert events == ["icon.stop", "on_quit:tray exit"]

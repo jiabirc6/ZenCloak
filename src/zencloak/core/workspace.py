@@ -5,13 +5,13 @@ into the right-hand workspace area of the ZenCloak desktop shell without
 breaking hardware fingerprint spoofing, extensions, cookies, or per-profile
 Mihomo proxies.
 
-Instead of cross-process Win32 ``SetParent`` (which causes Chromium Aura focus
-locks and Chinese IME candidate-box drift), docked windows are converted to
-borderless tool-style popups owned by the ZenCloak main window
-(``GWLP_HWNDPARENT``). This keeps them:
-  - Always above the ZenCloak window and neatly aligned to the workspace slots
+Instead of leaving Chromium's 30px ``--app`` titlebar and 7px frame exposed,
+each docked window is reparented as a ``WS_CHILD`` inside a dedicated
+borderless ``ZenCloakClipHost`` (``WS_POPUP | WS_CLIPCHILDREN |
+WS_EX_TOOLWINDOW``) owned by the ZenCloak main window. This keeps them:
+  - Always above the ZenCloak window and hardware-clipped to the workspace slots
   - Hidden from the Windows taskbar (single-app feel)
-  - Running with their own native input queue (100% intact IME & extensions)
+  - Running with dedicated per-window COM STA host threads
   - Instantly detachable back into normal standalone windows on demand.
 """
 
@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import math
 import os
 import re
 import sys
@@ -32,6 +33,7 @@ from urllib.parse import urlsplit
 
 import psutil
 
+from .identifiers import ID_PATTERN_BARE, is_valid_id
 from .models import normalize_start_url
 
 DEFAULT_WORKSPACE_APPS: list[dict[str, Any]] = [
@@ -78,7 +80,13 @@ DEFAULT_WORKSPACE_APPS: list[dict[str, Any]] = [
 ]
 
 _APP_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
-_PROFILE_ID_RE = re.compile(r"(?:^|[/\\])([0-9a-f]{12})(?:$|[/\\])", re.IGNORECASE)
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+_PROFILE_ID_PATH_RE = re.compile(rf"(?:^|[/\\])({ID_PATTERN_BARE})(?:$|[/\\])")
+_CLIP_CLASS_LOCK = threading.Lock()
+_CLIP_CLASS_REGISTERED = False
+_CLIP_WNDPROC_REF: Any = None
+_CLIP_OWNER_MAP: dict[int, "Win32WindowBackend"] = {}
+_CLIP_OWNER_LOCK = threading.Lock()
 
 
 def _default_workspace_state() -> dict[str, Any]:
@@ -180,21 +188,40 @@ class WorkspaceStore:
             state = self._read_unlocked()
             if "active_app_id" in patch and patch["active_app_id"]:
                 aid = str(patch["active_app_id"]).strip().lower()
-                if any(a["id"] == aid for a in state["apps"]):
-                    state["active_app_id"] = aid
-            if "active_subtab" in patch and patch["active_subtab"] in {
-                "single",
-                "proxy",
-                "grid",
-            }:
-                state["active_subtab"] = patch["active_subtab"]
+                if not any(a["id"] == aid for a in state["apps"]):
+                    raise ValueError(f"未知应用 ID: {aid}")
+                state["active_app_id"] = aid
+            if "active_subtab" in patch and patch["active_subtab"] is not None:
+                subtab = str(patch["active_subtab"])
+                if subtab not in {"single", "proxy", "grid"}:
+                    raise ValueError(f"未知子页签: {subtab}")
+                state["active_subtab"] = subtab
             if "single_profile_id" in patch:
                 val = patch["single_profile_id"]
-                state["single_profile_id"] = str(val) if val else None
+                if val is None or val == "":
+                    state["single_profile_id"] = None
+                else:
+                    pid = str(val).strip()
+                    if not is_valid_id(pid):
+                        raise ValueError(f"非法档案 ID: {pid}")
+                    state["single_profile_id"] = pid
             if "grid_mode" in patch:
-                state["grid_mode"] = 4 if int(patch["grid_mode"]) == 4 else 2
+                raw_gm = patch["grid_mode"]
+                try:
+                    gm = int(raw_gm)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("grid_mode 必须为 2 或 4") from exc
+                state["grid_mode"] = 4 if gm == 4 else 2
             if "grid_slots" in patch and isinstance(patch["grid_slots"], list):
-                slots = [str(x) if x else None for x in patch["grid_slots"][:4]]
+                slots: list[str | None] = []
+                for x in patch["grid_slots"][:4]:
+                    if not x:
+                        slots.append(None)
+                    else:
+                        pid = str(x).strip()
+                        if not is_valid_id(pid):
+                            raise ValueError(f"非法格子档案 ID: {pid}")
+                        slots.append(pid)
                 while len(slots) < 4:
                     slots.append(None)
                 state["grid_slots"] = slots
@@ -202,6 +229,25 @@ class WorkspaceStore:
                 state["tag_filter"] = str(patch["tag_filter"] or "")[:40]
             self._write_unlocked(state)
             return state
+
+    def clear_profile_refs(self, profile_id: str) -> None:
+        """Remove a deleted profile ID from persisted workspace slots."""
+        pid = str(profile_id or "").strip()
+        if not pid:
+            return
+        with self._lock:
+            state = self._read_unlocked()
+            changed = False
+            if state.get("single_profile_id") == pid:
+                state["single_profile_id"] = None
+                changed = True
+            slots = state.get("grid_slots") or [None, None, None, None]
+            new_slots = [None if s == pid else s for s in slots]
+            if new_slots != slots:
+                state["grid_slots"] = new_slots
+                changed = True
+            if changed:
+                self._write_unlocked(state)
 
     def add_app(
         self,
@@ -230,12 +276,17 @@ class WorkspaceStore:
             while app_id in existing or not _APP_ID_RE.match(app_id):
                 app_id = f"{slug[:20]}-{suffix}"
                 suffix += 1
+            raw_icon = "" if icon is None else str(icon)
+            raw_color = "#138271" if color is None else str(color)
+            clean_color = raw_color.strip() or "#138271"
+            if not _HEX_COLOR_RE.match(clean_color):
+                raise ValueError("颜色格式无效，请使用 #RRGGBB")
             entry = {
                 "id": app_id,
                 "name": clean_name,
                 "url": clean_url,
-                "icon": ((icon or "").strip() or clean_name[0].upper())[:2],
-                "color": (color or "#138271").strip() or "#138271",
+                "icon": (raw_icon.strip() or clean_name[0].upper())[:2],
+                "color": clean_color,
                 "builtin": False,
             }
             state["apps"].append(entry)
@@ -318,6 +369,7 @@ _WS_EX_NOACTIVATE = 0x08000000
 _WM_MOVE = 0x0003
 _WM_ACTIVATE = 0x0006
 _WM_SETFOCUS = 0x0007
+_WM_QUIT = 0x0012
 _WM_ERASEBKGND = 0x0014
 _WM_WINDOWPOSCHANGED = 0x0047
 _WM_IME_SETCONTEXT = 0x0281
@@ -399,18 +451,16 @@ class Win32WindowBackend:
     """
 
     def __init__(self) -> None:
+        self._state_lock = threading.RLock()
         self._saved: dict[int, _SavedWindowStyle] = {}
         self._clip_hosts: dict[int, int] = {}  # chrome_hwnd -> clip_host_hwnd
         self._clip_to_chrome: dict[int, int] = {}  # clip_host_hwnd -> chrome_hwnd
         self._clip_threads: dict[int, tuple[threading.Thread, threading.Event]] = {}
-        self._class_lock = threading.Lock()
-        self._class_registered: bool = False
-        self._wndproc_ref: Any = None
         self._is_win32 = sys.platform == "win32"
         if self._is_win32:
-            self._user32 = ctypes.windll.user32
-            self._kernel32 = ctypes.windll.kernel32
-            self._ole32 = ctypes.windll.ole32
+            self._user32 = ctypes.WinDLL("user32", use_last_error=True)
+            self._kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            self._ole32 = ctypes.WinDLL("ole32", use_last_error=True)
             self._setup_signatures()
             self._register_clip_class()
         else:
@@ -465,6 +515,13 @@ class Win32WindowBackend:
         u32.CreateWindowExW.restype = wintypes.HWND
         u32.DestroyWindow.argtypes = [wintypes.HWND]
         u32.DestroyWindow.restype = wintypes.BOOL
+        u32.GetMessageW.argtypes = [
+            ctypes.POINTER(wintypes.MSG),
+            wintypes.HWND,
+            wintypes.UINT,
+            wintypes.UINT,
+        ]
+        u32.GetMessageW.restype = ctypes.c_int
         u32.PeekMessageW.argtypes = [
             ctypes.POINTER(wintypes.MSG),
             wintypes.HWND,
@@ -473,6 +530,15 @@ class Win32WindowBackend:
             wintypes.UINT,
         ]
         u32.PeekMessageW.restype = wintypes.BOOL
+        u32.PostThreadMessageW.argtypes = [
+            wintypes.DWORD,
+            wintypes.UINT,
+            ctypes.c_size_t,
+            ctypes.c_ssize_t,
+        ]
+        u32.PostThreadMessageW.restype = wintypes.BOOL
+        self._kernel32.GetCurrentThreadId.argtypes = []
+        self._kernel32.GetCurrentThreadId.restype = wintypes.DWORD
         u32.TranslateMessage.argtypes = [ctypes.POINTER(wintypes.MSG)]
         u32.TranslateMessage.restype = wintypes.BOOL
         u32.DispatchMessageW.argtypes = [ctypes.POINTER(wintypes.MSG)]
@@ -524,6 +590,8 @@ class Win32WindowBackend:
         u32.GetClassNameW.restype = ctypes.c_int
         u32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
         u32.GetWindowTextLengthW.restype = ctypes.c_int
+        u32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        u32.GetWindowTextW.restype = ctypes.c_int
         u32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
         u32.GetWindowRect.restype = wintypes.BOOL
         u32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
@@ -544,54 +612,82 @@ class Win32WindowBackend:
             u32.GetDpiForWindow.restype = wintypes.UINT
 
     def _focus_embedded_chrome(self, clip_hwnd: int) -> None:
-        chrome_hwnd = self._clip_to_chrome.get(int(clip_hwnd))
+        with self._state_lock:
+            chrome_hwnd = self._clip_to_chrome.get(int(clip_hwnd))
         if not chrome_hwnd or not self._user32.IsWindow(chrome_hwnd):
             return
-        # Focus Chrome_WidgetWin_1 (NOT Chrome_RenderWidgetHostHWND) so
-        # Chromium's TSFBridgeImpl receives WM_SETFOCUS and binds TSF IME.
-        self._user32.SetFocus(chrome_hwnd)
+        # Notify Chromium's top-level window asynchronously so TSFBridgeImpl
+        # binds TSF IME without relying on cross-process SetFocus (which is a
+        # Win32 no-op without AttachThreadInput).
         self._user32.PostMessageW(chrome_hwnd, _WM_ACTIVATE, _WA_ACTIVE, 0)
+        self._user32.PostMessageW(chrome_hwnd, _WM_SETFOCUS, 0, 0)
 
     def _notify_chrome_moved(self, clip_hwnd: int) -> None:
-        chrome_hwnd = self._clip_to_chrome.get(int(clip_hwnd))
+        with self._state_lock:
+            chrome_hwnd = self._clip_to_chrome.get(int(clip_hwnd))
         if chrome_hwnd and self._user32.IsWindow(chrome_hwnd):
             self._user32.PostMessageW(chrome_hwnd, _WM_MOVE, 0, 0)
 
     def _register_clip_class(self) -> None:
-        with self._class_lock:
-            if self._class_registered or _WNDPROC_TYPE is None:
+        global _CLIP_CLASS_REGISTERED, _CLIP_WNDPROC_REF
+        with _CLIP_CLASS_LOCK:
+            if _CLIP_CLASS_REGISTERED or _WNDPROC_TYPE is None:
                 return
 
-            def _wndproc(hwnd: int, msg: int, wparam: int, lparam: int) -> int:
-                if msg == _WM_ERASEBKGND:
-                    return 1
-                if msg == _WM_IME_SETCONTEXT:
-                    # Hide Windows' legacy default IME composition popup box
-                    # (the retro green-arrow box) while keeping TSF candidate
-                    # bar and Chinese commit intact.
-                    lparam &= ~_ISC_SHOWUICOMPOSITIONWINDOW
-                    return self._user32.DefWindowProcW(hwnd, msg, wparam, lparam)
-                res = self._user32.DefWindowProcW(hwnd, msg, wparam, lparam)
-                if msg == _WM_ACTIVATE and (wparam & 0xFFFF) != 0:
-                    self._focus_embedded_chrome(hwnd)
-                elif msg == _WM_SETFOCUS:
-                    self._focus_embedded_chrome(hwnd)
-                elif msg in (_WM_MOVE, _WM_WINDOWPOSCHANGED):
-                    self._notify_chrome_moved(hwnd)
-                return res
+            u32 = self._user32
 
-            self._wndproc_ref = _WNDPROC_TYPE(_wndproc)
+            def _wndproc(hwnd: int, msg: int, wparam: int, lparam: int) -> int:
+                try:
+                    if msg == _WM_ERASEBKGND:
+                        return 1
+                    if msg == _WM_IME_SETCONTEXT:
+                        # Hide Windows' legacy default IME composition popup box
+                        # (the retro green-arrow box) while keeping TSF candidate
+                        # bar and Chinese commit intact.
+                        lparam &= ~_ISC_SHOWUICOMPOSITIONWINDOW
+                        return u32.DefWindowProcW(hwnd, msg, wparam, lparam)
+                    res = u32.DefWindowProcW(hwnd, msg, wparam, lparam)
+                    with _CLIP_OWNER_LOCK:
+                        owner = _CLIP_OWNER_MAP.get(int(hwnd))
+                    if owner is not None:
+                        if msg == _WM_ACTIVATE and (wparam & 0xFFFF) != 0:
+                            owner._focus_embedded_chrome(hwnd)
+                        elif msg == _WM_SETFOCUS:
+                            owner._focus_embedded_chrome(hwnd)
+                        elif msg in (_WM_MOVE, _WM_WINDOWPOSCHANGED):
+                            owner._notify_chrome_moved(hwnd)
+                    return res
+                except Exception:  # noqa: BLE001 - never throw out of WndProc
+                    return u32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+            _CLIP_WNDPROC_REF = _WNDPROC_TYPE(_wndproc)
             wc = _WNDCLASSEXW()
             wc.cbSize = ctypes.sizeof(_WNDCLASSEXW)
-            wc.lpfnWndProc = ctypes.cast(self._wndproc_ref, ctypes.c_void_p)
+            wc.lpfnWndProc = ctypes.cast(_CLIP_WNDPROC_REF, ctypes.c_void_p)
             wc.hInstance = self._kernel32.GetModuleHandleW(None)
             wc.lpszClassName = _CLIP_HOST_CLASS
-            self._user32.RegisterClassExW(ctypes.byref(wc))
-            self._class_registered = True
+            u32.RegisterClassExW(ctypes.byref(wc))
+            _CLIP_CLASS_REGISTERED = True
+
+    def release_window(self, hwnd: int) -> None:
+        """Unparent a docked browser window before destroying its clip host.
+
+        In Win32, ``DestroyWindow(clip_hwnd)`` destroys cross-process child
+        windows too. Always detach via ``SetParent(hwnd, 0)`` first so live
+        Chromium windows close gracefully under Playwright instead.
+        """
+        if self._is_win32 and self.is_window(hwnd):
+            self._user32.ShowWindowAsync(hwnd, _SW_HIDE)
+            self._user32.SetParent(hwnd, 0)
+        with self._state_lock:
+            self._saved.pop(hwnd, None)
+        self._destroy_clip_host(hwnd)
 
     def close(self) -> None:
-        for chrome_hwnd in list(self._clip_threads):
-            self._destroy_clip_host(chrome_hwnd)
+        with self._state_lock:
+            chrome_hwnds = list(set(self._clip_threads) | set(self._clip_hosts) | set(self._saved))
+        for chrome_hwnd in chrome_hwnds:
+            self.release_window(chrome_hwnd)
 
     def is_window(self, hwnd: int | None) -> bool:
         if not self._is_win32 or not hwnd:
@@ -687,6 +783,8 @@ class Win32WindowBackend:
     @staticmethod
     def _profile_browser_pids(profile_id: str, data_root: Path) -> set[int]:
         pid_target = profile_id.lower()
+        if not is_valid_id(pid_target):
+            return set()
         root_name = data_root.name.lower()
         matched: set[int] = set()
         for proc in psutil.process_iter(["pid", "name", "cmdline"]):
@@ -700,12 +798,9 @@ class Win32WindowBackend:
                 for arg in cmdline:
                     text = str(arg)
                     lower = text.lower()
-                    if "--user-data-dir=" in lower and pid_target in lower:
-                        matched.add(int(proc.info["pid"]))
-                        break
-                    if root_name and root_name in lower and pid_target in lower:
-                        m = _PROFILE_ID_RE.search(text)
-                        if m and m.group(1).lower() == pid_target:
+                    if "--user-data-dir=" in lower or (root_name and root_name in lower):
+                        m = _PROFILE_ID_PATH_RE.search(lower)
+                        if m and m.group(1) == pid_target:
                             matched.add(int(proc.info["pid"]))
                             break
             except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
@@ -744,20 +839,22 @@ class Win32WindowBackend:
         width: int,
         height: int,
     ) -> int | None:
-        existing = self._clip_hosts.get(chrome_hwnd)
+        with self._state_lock:
+            existing = self._clip_hosts.get(chrome_hwnd)
         if existing and self.is_window(existing):
             return existing
 
         self._register_clip_class()
         ready = threading.Event()
         stop_ev = threading.Event()
-        created: list[int | None] = [None]
+        created: list[tuple[int | None, int]] = [(None, 0)]
 
         def _worker() -> None:
             # Initialize COM STA so Windows 11 TSF IMEs (e.g. Doubao IME)
             # attach cleanly without falling back to legacy IMM32 popups.
             ole_ok = self._ole32.OleInitialize(None) >= 0
             clip = 0
+            tid = int(self._kernel32.GetCurrentThreadId())
             try:
                 ex_style = _WS_EX_TOOLWINDOW
                 style = _WS_POPUP | _WS_CLIPCHILDREN | _WS_CLIPSIBLINGS | _WS_VISIBLE
@@ -765,7 +862,7 @@ class Win32WindowBackend:
                 clip = int(
                     self._user32.CreateWindowExW(
                         ex_style,
-                        _CLIP_HOST_CLASS if self._class_registered else "Static",
+                        _CLIP_HOST_CLASS if _CLIP_CLASS_REGISTERED else "Static",
                         "",
                         style,
                         int(left),
@@ -779,18 +876,17 @@ class Win32WindowBackend:
                     )
                     or 0
                 )
-                created[0] = clip if clip else None
+                created[0] = (clip if clip else None, tid)
                 ready.set()
                 if not clip:
                     return
                 msg = wintypes.MSG()
                 while not stop_ev.is_set():
-                    while self._user32.PeekMessageW(
-                        ctypes.byref(msg), 0, 0, 0, _PM_REMOVE
-                    ):
-                        self._user32.TranslateMessage(ctypes.byref(msg))
-                        self._user32.DispatchMessageW(ctypes.byref(msg))
-                    time.sleep(0.01)
+                    rc = self._user32.GetMessageW(ctypes.byref(msg), 0, 0, 0)
+                    if rc <= 0:
+                        break
+                    self._user32.TranslateMessage(ctypes.byref(msg))
+                    self._user32.DispatchMessageW(ctypes.byref(msg))
             finally:
                 if clip and self._user32.IsWindow(clip):
                     try:
@@ -810,23 +906,33 @@ class Win32WindowBackend:
         )
         t.start()
         ready.wait(timeout=2.0)
-        clip_hwnd = created[0]
+        clip_hwnd, worker_tid = created[0]
         if clip_hwnd:
-            self._clip_hosts[chrome_hwnd] = clip_hwnd
-            self._clip_to_chrome[clip_hwnd] = chrome_hwnd
-            self._clip_threads[chrome_hwnd] = (t, stop_ev)
+            with self._state_lock:
+                self._clip_hosts[chrome_hwnd] = clip_hwnd
+                self._clip_to_chrome[clip_hwnd] = chrome_hwnd
+                self._clip_threads[chrome_hwnd] = (t, stop_ev, worker_tid)
+            with _CLIP_OWNER_LOCK:
+                _CLIP_OWNER_MAP[clip_hwnd] = self
         else:
             stop_ev.set()
         return clip_hwnd
 
     def _destroy_clip_host(self, chrome_hwnd: int) -> None:
-        clip_hwnd = self._clip_hosts.pop(chrome_hwnd, None)
+        with self._state_lock:
+            clip_hwnd = self._clip_hosts.pop(chrome_hwnd, None)
+            if clip_hwnd:
+                self._clip_to_chrome.pop(clip_hwnd, None)
+            entry = self._clip_threads.pop(chrome_hwnd, None)
         if clip_hwnd:
-            self._clip_to_chrome.pop(clip_hwnd, None)
-        pair = self._clip_threads.pop(chrome_hwnd, None)
-        if pair is not None:
-            t, stop_ev = pair
+            with _CLIP_OWNER_LOCK:
+                _CLIP_OWNER_MAP.pop(clip_hwnd, None)
+        if entry is not None:
+            t, stop_ev = entry[0], entry[1]
+            worker_tid = entry[2] if len(entry) >= 3 else 0
             stop_ev.set()
+            if self._is_win32 and worker_tid:
+                self._user32.PostThreadMessageW(worker_tid, _WM_QUIT, 0, 0)
             t.join(timeout=1.5)
 
     def dock_window(
@@ -905,7 +1011,7 @@ class Win32WindowBackend:
         # Position Chromium inside clip_host offset negatively by its --app
         # titlebar/frame insets so DWM clips them cleanly to 0px outside slot.
         il, it, ir, ib = self._measure_app_chrome_insets(hwnd)
-        flags = _SWP_NOACTIVATE | _SWP_SHOWWINDOW
+        flags = _SWP_NOACTIVATE | _SWP_SHOWWINDOW | _SWP_ASYNCWINDOWPOS
         if not already_child:
             flags |= _SWP_FRAMECHANGED
         self._user32.SetWindowPos(
@@ -930,14 +1036,15 @@ class Win32WindowBackend:
                     -it2,
                     slot_w + il2 + ir2,
                     slot_h + it2 + ib2,
-                    _SWP_NOACTIVATE | _SWP_SHOWWINDOW,
+                    _SWP_NOACTIVATE | _SWP_SHOWWINDOW | _SWP_ASYNCWINDOWPOS,
                 )
         return True
 
     def hide_window(self, hwnd: int) -> None:
         if not self._is_win32:
             return
-        clip_hwnd = self._clip_hosts.get(hwnd)
+        with self._state_lock:
+            clip_hwnd = self._clip_hosts.get(hwnd)
         if clip_hwnd and self.is_window(clip_hwnd):
             self._user32.ShowWindowAsync(clip_hwnd, _SW_HIDE)
         elif self.is_window(hwnd):
@@ -945,10 +1052,12 @@ class Win32WindowBackend:
 
     def detach_window(self, hwnd: int) -> bool:
         if not self._is_win32 or not self.is_window(hwnd):
-            self._saved.pop(hwnd, None)
+            with self._state_lock:
+                self._saved.pop(hwnd, None)
             self._destroy_clip_host(hwnd)
             return False
-        saved = self._saved.pop(hwnd, None)
+        with self._state_lock:
+            saved = self._saved.pop(hwnd, None)
         self._user32.ShowWindow(hwnd, _SW_HIDE)
         self._user32.SetParent(hwnd, 0)
         self._destroy_clip_host(hwnd)
@@ -1026,26 +1135,43 @@ class WorkspaceManager:
         self._host_hwnd = found
         return found
 
+    @staticmethod
+    def _parse_slot(item: Any) -> SlotSpec | None:
+        if not isinstance(item, dict):
+            return None
+        pid = str(item.get("profile_id") or "").strip()
+        if not is_valid_id(pid):
+            return None
+        try:
+            x = float(item.get("x") or 0)
+            y = float(item.get("y") or 0)
+            w = float(item.get("width") or 0)
+            h = float(item.get("height") or 0)
+            dpr = float(item.get("dpr") or 1.0)
+        except (TypeError, ValueError):
+            return None
+        if not all(math.isfinite(v) for v in (x, y, w, h, dpr)):
+            return None
+        if w < 40 or h < 40:
+            return None
+        return SlotSpec(
+            profile_id=pid,
+            x=x,
+            y=y,
+            width=w,
+            height=h,
+            dpr=dpr if dpr > 0 else 1.0,
+        )
+
     def resolve_launch_bounds(
         self,
         slot: dict[str, Any] | None,
     ) -> tuple[int, int, int, int] | None:
         """Compute physical screen bounds for an incoming slot and pre-register it."""
-        if not isinstance(slot, dict):
+        spec = self._parse_slot(slot)
+        if spec is None:
             return None
-        pid = str(slot.get("profile_id") or "").strip()
-        w = float(slot.get("width") or 0)
-        h = float(slot.get("height") or 0)
-        if not pid or w < 40 or h < 40:
-            return None
-        spec = SlotSpec(
-            profile_id=pid,
-            x=float(slot.get("x") or 0),
-            y=float(slot.get("y") or 0),
-            width=w,
-            height=h,
-            dpr=float(slot.get("dpr") or 1.0),
-        )
+        pid = spec.profile_id
         with self._lock:
             self._slots[pid] = spec
             self._hidden = False
@@ -1068,23 +1194,9 @@ class WorkspaceManager:
     ) -> dict[str, Any]:
         parsed: dict[str, SlotSpec] = {}
         for item in slots or []:
-            if not isinstance(item, dict):
-                continue
-            pid = str(item.get("profile_id") or "").strip()
-            if not pid:
-                continue
-            w = float(item.get("width") or 0)
-            h = float(item.get("height") or 0)
-            if w < 40 or h < 40:
-                continue
-            parsed[pid] = SlotSpec(
-                profile_id=pid,
-                x=float(item.get("x") or 0),
-                y=float(item.get("y") or 0),
-                width=w,
-                height=h,
-                dpr=float(item.get("dpr") or 1.0),
-            )
+            spec = self._parse_slot(item)
+            if spec is not None:
+                parsed[spec.profile_id] = spec
 
         with self._lock:
             self._slots = parsed
@@ -1112,15 +1224,28 @@ class WorkspaceManager:
             detached = self._backend.detach_window(hwnd) if hwnd else False
             return {"ok": True, "profile_id": pid, "detached": detached}
 
+    def _release_backend_hwnd(self, hwnd: int) -> None:
+        release = getattr(self._backend, "release_window", None)
+        if callable(release):
+            try:
+                release(hwnd)
+            except Exception:  # noqa: BLE001
+                pass
+            return
+        cleanup = getattr(self._backend, "_destroy_clip_host", None)
+        if callable(cleanup):
+            try:
+                cleanup(hwnd)
+            except Exception:  # noqa: BLE001
+                pass
+
     def forget_profile(self, profile_id: str) -> None:
         pid = str(profile_id or "").strip()
         with self._lock:
             self._slots.pop(pid, None)
             hwnd = self._docked_hwnds.pop(pid, None)
-            if hwnd is not None:
-                cleanup = getattr(self._backend, "_destroy_clip_host", None)
-                if callable(cleanup):
-                    cleanup(hwnd)
+        if hwnd is not None:
+            self._release_backend_hwnd(hwnd)
 
     def status(self) -> dict[str, Any]:
         with self._lock:
@@ -1140,13 +1265,11 @@ class WorkspaceManager:
         if self._watcher is not None:
             self._watcher.join(timeout=1.5)
         with self._lock:
-            for hwnd in list(self._docked_hwnds.values()):
-                try:
-                    self._backend.hide_window(hwnd)
-                except Exception:  # noqa: BLE001
-                    pass
+            hwnds = list(self._docked_hwnds.values())
             self._docked_hwnds.clear()
             self._slots.clear()
+        for hwnd in hwnds:
+            self._release_backend_hwnd(hwnd)
         close_backend = getattr(self._backend, "close", None)
         if callable(close_backend):
             try:

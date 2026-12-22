@@ -246,6 +246,9 @@ def launch_camoufox(
     app_url: str | None = None,
     initial_bounds: tuple[int, int, int, int] | None = None,
 ) -> tuple[Any, Callable[[], None]]:
+    # Note: Camoufox (Firefox) does not support Chromium --app mode or
+    # off-screen --window-position; app_url/initial_bounds are accepted for
+    # adapter signature parity and ignored here.
     try:
         from camoufox.addons import DefaultAddons
         from camoufox.sync_api import Camoufox

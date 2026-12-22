@@ -14,6 +14,12 @@ ZenCloak 以「指纹档案」为单位管理多个浏览器身份：每个档�
 
 ## 📦 版本亮点
 
+**v0.9.0**
+- 新增 **工作台（应用多开 / 代理池 / 2·4 分屏多屏工作台）**：内置 Muse / ChatGPT / Claude / Gemini / X 官方矢量 Logo 预设并支持自定义应用；100% 复用既有独立指纹档案、扩展、Cookie 与 Mihomo 代理出口
+- **无闪烁 `--app` 嵌入与 DWM 硬件裁剪宿主（`ZenCloakClipHost`）**：屏外启动消除闪烁，每窗口独立 COM STA 线程裁掉 30px 标题栏与 7px 边框，并修复 `viewport=None` 右侧视口裁切
+- **Windows Named Mutex 单实例锁**：升级为内核级 `CreateMutexW`（支持 `WAIT_ABANDONED` 接管），根治异常退出后 `zencloak.lock` 残留弹「已在运行」
+- **彻底修复退出后托盘图标与僵尸进程残留**：托盘退出改为异步关闭 `window.destroy()` 走完 `main()` 清理，并增加 `TerminateProcess` 看门狗兜底，避免在 `pystray` Win32 回调里同步调 `os._exit(0)` 死锁
+
 **v0.8.0**
 - 接入 **官方 Google Chrome 正式版内核** 替换标准 Chromium：自动探测本机 Chrome，隐藏自动化横幅与 `webdriver` 标记，保留完整 DRM/音视频解码与官方更新链路，兼容旧档案自动迁移
 - **Fail-Closed 代理防泄漏加固**：代理模式强制禁用 QUIC / 非代理 WebRTC UDP / 本地 DNS 解析，并写入 `Preferences`、`profile.name` 与省内存参数；支持一键清理缓存（保留登录态）

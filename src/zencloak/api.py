@@ -6,12 +6,14 @@ import time
 import urllib.request
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from cloakbrowser.config import get_binary_path, get_effective_version
 from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from zencloak import __version__
 from zencloak.core.backup import BackupError, create_backup, restore_backup
 from zencloak.core.consistency import ConsistencyError, check_consistency, lookup_ip_geo
 from zencloak.core.cookies import (
@@ -60,7 +62,7 @@ def create_app(
     proxy_manager: ProxyManager | None = None,
     workspace_manager: WorkspaceManager | None = None,
 ) -> FastAPI:
-    app = FastAPI(title="ZenCloak", version="0.8.0")
+    app = FastAPI(title="ZenCloak", version=__version__)
     workspace_store = WorkspaceStore(store.data_dir)
     ws_manager = workspace_manager or WorkspaceManager(
         data_root=store.data_dir,
@@ -466,6 +468,8 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if not deleted:
             raise HTTPException(status_code=404, detail="档案不存在")
+        ws_manager.forget_profile(profile_id)
+        workspace_store.clear_profile_refs(profile_id)
         return Response(status_code=204)
 
     @app.get("/api/recycle-bin")
@@ -1017,7 +1021,10 @@ def create_app(
 
     @app.put("/api/workspace/state")
     def update_workspace_state(payload: dict[str, Any]) -> dict:
-        updated = workspace_store.update_state(payload or {})
+        try:
+            updated = workspace_store.update_state(payload or {})
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {
             **updated,
             "dock": ws_manager.status(),
@@ -1041,7 +1048,8 @@ def create_app(
         try:
             state = workspace_store.delete_app(app_id)
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            status_code = 404 if "不存在" in str(exc) else 400
+            raise HTTPException(status_code=status_code, detail=str(exc)) from exc
         return {"ok": True, "state": state}
 
     @app.post("/api/workspace/open")
@@ -1080,6 +1088,7 @@ def create_app(
                     initial_bounds=initial_bounds,
                 )
             except SessionError as exc:
+                ws_manager.forget_profile(profile_id)
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             return {**launched, "app_url": app_url, "reused": False}
 
@@ -1090,36 +1099,48 @@ def create_app(
                 sessions.run_page_op(profile_id, op="clear_viewport", index=0, timeout=5.0)
             except SessionError:
                 pass
-        if current.get("status") == "running" and bool(
-            (payload or {}).get("navigate_if_needed", True)
-        ):
-            try:
-                from urllib.parse import urlsplit
+            if bool((payload or {}).get("navigate_if_needed", True)):
+                try:
+                    pages = sessions.run_page_op(profile_id, op="list", timeout=8.0)
+                    target_parts = urlsplit(app_url)
+                    target_host = target_parts.netloc.lower()
+                    target_path = target_parts.path.rstrip("/")
 
-                pages = sessions.run_page_op(profile_id, op="list", timeout=8.0)
-                target_host = urlsplit(app_url).netloc.lower()
-                has_target = any(
-                    urlsplit(str(p.get("url") or "")).netloc.lower() == target_host
-                    for p in (pages or [])
-                )
-                if not has_target:
-                    if pages:
-                        sessions.run_page_op(
-                            profile_id,
-                            op="navigate",
-                            index=0,
-                            url=app_url,
-                            timeout=15.0,
-                        )
-                    else:
-                        sessions.open_url(profile_id, app_url)
-            except SessionError:
-                pass
+                    def _matches_target(raw_page_url: str) -> bool:
+                        cur = urlsplit(str(raw_page_url or ""))
+                        if cur.netloc.lower() != target_host:
+                            return False
+                        if not target_path:
+                            return True
+                        return cur.path.rstrip("/").startswith(target_path)
+
+                    has_target = any(
+                        _matches_target(p.get("url")) for p in (pages or [])
+                    )
+                    if not has_target:
+                        if pages:
+                            sessions.run_page_op(
+                                profile_id,
+                                op="navigate",
+                                index=0,
+                                url=app_url,
+                                timeout=15.0,
+                            )
+                        else:
+                            sessions.open_url(profile_id, app_url)
+                except SessionError:
+                    pass
         return {**current, "app_url": app_url, "reused": True}
 
     @app.post("/api/workspace/layout")
     def workspace_sync_layout(payload: dict[str, Any]) -> dict:
-        slots = (payload or {}).get("slots") or []
+        raw_slots = (payload or {}).get("slots")
+        if raw_slots is None:
+            slots: list[Any] = []
+        elif isinstance(raw_slots, list):
+            slots = raw_slots
+        else:
+            raise HTTPException(status_code=400, detail="slots 必须为数组")
         hidden = bool((payload or {}).get("hidden", False))
         return ws_manager.sync_layout(slots, hidden=hidden)
 
@@ -1139,23 +1160,41 @@ def create_app(
 
     @app.post("/api/workspace/profiles/{profile_id}/proxy-bind")
     def workspace_bind_proxy(profile_id: str, payload: dict[str, Any]) -> dict:
-        profile_or_404(profile_id)
+        existing = profile_or_404(profile_id)
+        data = payload or {}
         patch: dict[str, Any] = {}
-        if "proxy_enabled" in (payload or {}):
-            patch["proxy_enabled"] = bool(payload["proxy_enabled"])
-        if "proxy_mode" in (payload or {}):
-            patch["proxy_mode"] = str(payload["proxy_mode"])
-        if "proxy_subscription_id" in (payload or {}):
-            sub_id = payload["proxy_subscription_id"] or None
+        if "proxy_enabled" in data:
+            patch["proxy_enabled"] = bool(data["proxy_enabled"])
+        if "proxy_mode" in data:
+            patch["proxy_mode"] = str(data["proxy_mode"])
+        if "proxy_subscription_id" in data:
+            sub_id = data["proxy_subscription_id"] or None
             if sub_id:
                 subscription_or_404(sub_id)
             patch["proxy_subscription_id"] = sub_id
-        if "proxy_region" in (payload or {}):
-            patch["proxy_region"] = payload["proxy_region"] or None
-        if "proxy_node" in (payload or {}):
-            patch["proxy_node"] = payload["proxy_node"] or None
-        if "cn_direct" in (payload or {}):
-            patch["cn_direct"] = bool(payload["cn_direct"])
+        if "proxy_region" in data:
+            patch["proxy_region"] = data["proxy_region"] or None
+        if "proxy_node" in data:
+            patch["proxy_node"] = data["proxy_node"] or None
+        if "cn_direct" in data:
+            patch["cn_direct"] = bool(data["cn_direct"])
+
+        effective_enabled = patch.get("proxy_enabled", existing.get("proxy_enabled"))
+        effective_mode = patch.get("proxy_mode", existing.get("proxy_mode"))
+        effective_sub_id = patch.get(
+            "proxy_subscription_id", existing.get("proxy_subscription_id")
+        )
+        effective_node = patch.get("proxy_node", existing.get("proxy_node"))
+        if effective_enabled and effective_mode == "mihomo" and "proxy_subscription_id" in data:
+            if not effective_sub_id:
+                raise HTTPException(status_code=400, detail="启用内置代理时必须指定代理池")
+            if effective_node:
+                try:
+                    nodes = load_nodes(proxy_root(), effective_sub_id)
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
+                if not any(n.get("name") == effective_node for n in nodes):
+                    raise HTTPException(status_code=400, detail="所选节点不属于该代理池")
         try:
             updated = store.update_profile(profile_id, patch)
         except ValueError as exc:
@@ -1177,10 +1216,16 @@ def create_app(
     def shutdown() -> dict:
         """Stop everything, then exit.
 
-        Cleanup runs before ``os._exit`` (which skips finally blocks and
-        atexit handlers); without it the mihomo children and browser sessions
-        leak. Shared with the tray Exit path via ``core.shutdown``.
+        When running inside the desktop shell, delegates to
+        ``app.state.request_quit`` so ``webview.start()`` returns cleanly with
+        a ``TerminateProcess`` watchdog fallback. Falls back to
+        ``spawn_hard_exit`` (which cleans up before ``os._exit``) when no
+        desktop quit hook is registered.
         """
+        request_quit = getattr(app.state, "request_quit", None)
+        if request_quit is not None:
+            request_quit("api shutdown", delay=0.3)
+            return {"ok": True}
         ws_manager.close()
         remove_tray = getattr(app.state, "remove_tray", None)
         if remove_tray is not None:

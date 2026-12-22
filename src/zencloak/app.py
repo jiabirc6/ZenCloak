@@ -19,7 +19,7 @@ from zencloak.core.mihomo import ProxyManager
 from zencloak.core.profiles import ProfileStore
 from zencloak.core.sessions import SessionManager
 from zencloak.core.shutdown import configure as configure_shutdown_log
-from zencloak.core.shutdown import hard_exit, stop_everything
+from zencloak.core.shutdown import force_exit, hard_exit, stop_everything
 from zencloak.core.workspace import WorkspaceManager
 
 
@@ -120,7 +120,15 @@ def _show_already_running() -> None:
         pass
 
 
-def _build_tray(window, sessions, server, proxy_manager=None, workspace_manager=None):
+def _build_tray(
+    window,
+    sessions,
+    server,
+    proxy_manager=None,
+    workspace_manager=None,
+    on_quit=None,
+    dismissed: threading.Event | None = None,
+):
     """Create a system-tray icon whose Exit item fully terminates ZenCloak."""
     try:
         import pystray
@@ -133,6 +141,10 @@ def _build_tray(window, sessions, server, proxy_manager=None, workspace_manager=
     def _dismiss_tray() -> None:
         if not icon_holder:
             return
+        if dismissed is not None:
+            if dismissed.is_set():
+                return
+            dismissed.set()
         ic = icon_holder[0]
         try:
             ic.visible = False
@@ -148,6 +160,14 @@ def _build_tray(window, sessions, server, proxy_manager=None, workspace_manager=
         # that never arrived: if shutdown.log has no "tray exit" line, the
         # callback was not called at all.
         _trace_shutdown("tray Exit menu clicked")
+        if on_quit is not None:
+            # Return immediately from pystray's ctypes WndProc callback so
+            # TrackPopupMenuEx and the tray message loop unwind cleanly.
+            # Calling os._exit() synchronously inside this callback deadlocks
+            # ExitProcess on Windows.
+            _dismiss_tray()
+            on_quit("tray exit")
+            return
         if workspace_manager is not None:
             try:
                 workspace_manager.close()
@@ -271,11 +291,86 @@ def main(argv: list[str] | None = None) -> None:
     _wait_until_ready(url)
     runtime_info = write_runtime_info(args.data_dir, url, api_token)
 
+    quitting = threading.Event()
+    finally_done = threading.Event()
+    watchdog_cancel = threading.Event()
+    tray_dismissed = threading.Event()
+    quit_lock = threading.Lock()
+    quit_started = False
+    window_ref: list = []
+
+    def _request_quit(source: str = "tray exit", delay: float = 0.0) -> None:
+        """Initiate graceful shutdown off the caller/WndProc thread.
+
+        Destroying the pywebview window lets ``webview.start()`` return and
+        run ``main()``'s ``finally`` cleanup normally without calling
+        ``os._exit(0)`` inside a Win32 callback. A watchdog using
+        ``TerminateProcess`` guarantees the process still exits if WebView2 or
+        COM teardown ever hangs.
+        """
+        nonlocal quit_started
+        with quit_lock:
+            if quit_started or finally_done.is_set():
+                return
+            quit_started = True
+        _trace_shutdown(f"request_quit scheduled (source={source}, delay={delay}s)")
+        quitting.set()
+
+        def _run() -> None:
+            if delay > 0:
+                if finally_done.wait(timeout=delay):
+                    return
+            with quit_lock:
+                if finally_done.is_set():
+                    return
+                # Start watchdog using the pre-created Event so main()'s
+                # finally block can always cancel it without a race.
+                cancel = watchdog_cancel
+
+                def _watch() -> None:
+                    if not cancel.wait(10.0):
+                        _trace_shutdown("exit watchdog expired after 10.0s")
+                        force_exit(0)
+
+                threading.Thread(
+                    target=_watch,
+                    name="zencloak-exit-watchdog",
+                    daemon=True,
+                ).start()
+            remove_tray = getattr(app.state, "remove_tray", None)
+            if remove_tray is not None:
+                try:
+                    remove_tray()
+                except Exception:
+                    pass
+            # Signal sessions/proxies/server to stop before detaching clip hosts.
+            stop_everything(sessions, proxy_manager, server, wait=False)
+            try:
+                workspace_manager.close()
+            except Exception:
+                pass
+            if window_ref:
+                _trace_shutdown("calling window.destroy()")
+                try:
+                    window_ref[0].destroy()
+                except Exception as exc:  # noqa: BLE001
+                    _trace_shutdown(
+                        f"window.destroy() raised {type(exc).__name__}: {exc}"
+                    )
+
+        threading.Thread(
+            target=_run,
+            name="zencloak-shutdown",
+            daemon=True,
+        ).start()
+
+    app.state.request_quit = _request_quit
+
     try:
         if args.headless_ui:
             print(f"ZenCloak UI: {url}")
             print(f"API token: {api_token}")
-            while thread.is_alive():
+            while thread.is_alive() and not quitting.is_set():
                 time.sleep(1)
         else:
             window = webview.create_window(
@@ -287,19 +382,31 @@ def main(argv: list[str] | None = None) -> None:
                 background_color="#eef4f7",
                 js_api=ApiBridge(api_token),
             )
+            window_ref.append(window)
 
             def _tint_titlebar() -> None:
                 if sys.platform != "win32":
                     return
                 try:
-                    import ctypes
+                    from ctypes import wintypes
 
-                    hwnd = ctypes.windll.user32.FindWindowW(None, "ZenCloak")
+                    u32 = ctypes.WinDLL("user32", use_last_error=True)
+                    u32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+                    u32.FindWindowW.restype = wintypes.HWND
+                    dwm = ctypes.WinDLL("dwmapi", use_last_error=True)
+                    dwm.DwmSetWindowAttribute.argtypes = [
+                        wintypes.HWND,
+                        wintypes.DWORD,
+                        wintypes.LPCVOID,
+                        wintypes.DWORD,
+                    ]
+                    dwm.DwmSetWindowAttribute.restype = ctypes.c_long
+                    hwnd = u32.FindWindowW(None, "ZenCloak")
                     if hwnd:
                         workspace_manager.set_host_hwnd(int(hwnd))
                         # COLORREF is 0x00BBGGRR; #eaf4f6 -> 0x00f6f4ea
                         color = ctypes.c_int(0x00F6F4EA)
-                        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                        dwm.DwmSetWindowAttribute(
                             hwnd, 35, ctypes.byref(color), ctypes.sizeof(color)
                         )
                 except Exception:
@@ -324,10 +431,19 @@ def main(argv: list[str] | None = None) -> None:
             app.state.show_window = _show_main_window
 
             tray = _build_tray(
-                window, sessions, server, proxy_manager, workspace_manager
+                window,
+                sessions,
+                server,
+                proxy_manager,
+                workspace_manager,
+                on_quit=_request_quit,
+                dismissed=tray_dismissed,
             )
             if tray is not None:
                 def _remove_tray_icon() -> None:
+                    if tray_dismissed.is_set():
+                        return
+                    tray_dismissed.set()
                     try:
                         tray.visible = False
                     except Exception:
@@ -341,6 +457,8 @@ def main(argv: list[str] | None = None) -> None:
                 tray.run_detached()
 
             def _hide_to_tray() -> bool:
+                if quitting.is_set():
+                    return True
                 try:
                     workspace_manager.set_tray_hidden(True)
                 except Exception:
@@ -358,10 +476,9 @@ def main(argv: list[str] | None = None) -> None:
     finally:
         # wait=True here: this is the normal exit path, not a hard os._exit,
         # so session threads get a chance to close their browsers.
-        try:
-            workspace_manager.close()
-        except Exception:
-            pass
+        _trace_shutdown("main finally enter")
+        with quit_lock:
+            finally_done.set()
         remove_tray = getattr(app.state, "remove_tray", None)
         if remove_tray is not None:
             try:
@@ -369,12 +486,18 @@ def main(argv: list[str] | None = None) -> None:
             except Exception:
                 pass
         stop_everything(sessions, proxy_manager, server, wait=True)
+        try:
+            workspace_manager.close()
+        except Exception:
+            pass
         thread.join(timeout=5)
         try:
             runtime_info.unlink(missing_ok=True)
         except Exception:
             pass
         instance_lock.release()
+        _trace_shutdown("main finally done")
+        watchdog_cancel.set()
 
 
 if __name__ == "__main__":

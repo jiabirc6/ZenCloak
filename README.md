@@ -10,6 +10,12 @@ ZenCloak manages multiple browser identities through "profiles": every profile o
 
 ## 📦 Release highlights
 
+**v0.9.0**
+- Multi-app **Workspace** (`core/workspace.py` & `/api/workspace/*`): switch between `Profiles` and `Workspace` with built-in Muse / ChatGPT / Claude / Gemini / X presets (+ custom sites), **single-stage multi-account switching**, **centralized proxy pool** with batch latency test & one-click binding, and **2/4 split-screen docking**
+- DWM hardware-clipped host (`ZenCloakClipHost`) with per-window COM STA threads, off-screen flicker-free `--app` launch, `viewport=None` auto-fit, and official SVG brand logos
+- **Windows Named Mutex single-instance lock** (`CreateMutexW` + `WAIT_ABANDONED`) replacing stale `msvcrt.locking` file locks that blocked relaunch after crashes
+- **Clean desktop exit & zero zombie processes**: tray Exit now returns immediately from `pystray`'s Win32 callback and shuts down via `window.destroy()` + `main()` teardown, guarded by a `TerminateProcess` watchdog so `pythonw.exe` / WebView2 no longer hang in `os._exit(0)`
+
 **v0.8.0**
 - Official Google Chrome kernel (`chrome`) replacing vanilla Playwright Chromium: hides automation infobar & `navigator.webdriver`, preserves native DRM/codecs/updates & extensions, and auto-migrates legacy `chromium` profiles
 - Fail-closed proxy hardening: injects `--disable-quic`, `--host-resolver-rules`, and double-locks WebRTC non-proxied UDP in `Preferences`, plus memory-saver caps and one-click cache cleanup preserving logins

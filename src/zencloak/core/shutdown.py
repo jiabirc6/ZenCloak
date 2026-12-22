@@ -12,9 +12,12 @@ leaves no traceback, so the log is the only way to tell how far a stuck exit
 got: the last line written names the step that never returned.
 """
 
+import ctypes
 import os
+import sys
 import threading
 import time
+from ctypes import wintypes
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -120,6 +123,58 @@ def spawn_hard_exit(
         os._exit(0)
 
     threading.Thread(target=_run, daemon=True).start()
+
+
+def force_exit(code: int = 0) -> None:
+    """Terminate the current process without running Loader Lock teardowns.
+
+    On Windows, ``os._exit`` calls ``ExitProcess``, which runs
+    ``DLL_PROCESS_DETACH`` across WebView2 / WinForms / CLR after killing
+    other threads and can deadlock forever (leaving a zombie ``pythonw``
+    process with exit code 0, ~1k open handles and listening sockets).
+    ``TerminateProcess`` bypasses ``DLL_PROCESS_DETACH`` so a stuck teardown
+    cannot linger.
+    """
+    _trace(f"force_exit called (code={code})")
+    if sys.platform == "win32":
+        try:
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.GetCurrentProcess.argtypes = []
+            kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+            kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+            kernel32.TerminateProcess.restype = wintypes.BOOL
+            ok = kernel32.TerminateProcess(kernel32.GetCurrentProcess(), int(code))
+            if not ok:
+                err = ctypes.get_last_error()
+                _trace(f"TerminateProcess returned False (err={err})")
+        except Exception as exc:  # noqa: BLE001 - fall back to os._exit
+            _trace(f"TerminateProcess failed ({type(exc).__name__}: {exc})")
+    os._exit(code)
+
+
+def start_exit_watchdog(
+    timeout: float = 10.0,
+    code: int = 0,
+) -> threading.Event:
+    """Guard graceful shutdown against a hung WebView2/COM teardown.
+
+    Returns a cancel ``Event``; set it once normal teardown completes. If it is
+    not set before ``timeout`` seconds elapse, ``force_exit`` terminates the
+    process so it can never linger as a zombie.
+    """
+    cancel = threading.Event()
+
+    def _watch() -> None:
+        if not cancel.wait(timeout):
+            _trace(f"exit watchdog expired after {timeout}s")
+            force_exit(code)
+
+    threading.Thread(
+        target=_watch,
+        name="zencloak-exit-watchdog",
+        daemon=True,
+    ).start()
+    return cancel
 
 
 def hard_exit(
