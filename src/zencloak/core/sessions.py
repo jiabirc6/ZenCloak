@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 import cloakbrowser.browser as _cloakbrowser_browser
 from cloakbrowser import launch_persistent_context
 
+from .cdp_ops import maximize_via_cdp
 from .chromium_hardening import (
     build_accept_lang_value,
     build_fail_closed_proxy_args,
@@ -1114,24 +1115,7 @@ class SessionManager:
     @staticmethod
     def _maximize_via_cdp(context: Any, page: Any) -> bool:
         """Instant window maximization via CDP without spawning PowerShell."""
-        if not hasattr(context, "new_cdp_session"):
-            return False
-        try:
-            cdp = context.new_cdp_session(page)
-            try:
-                info = cdp.send("Browser.getWindowForTarget")
-                window_id = info.get("windowId") if isinstance(info, dict) else None
-                if window_id is not None:
-                    cdp.send(
-                        "Browser.setWindowBounds",
-                        {"windowId": window_id, "bounds": {"windowState": "maximized"}},
-                    )
-                    return True
-            finally:
-                cdp.detach()
-        except Exception:  # noqa: BLE001 - fall back to PowerShell fixup
-            pass
-        return False
+        return maximize_via_cdp(context, page)
 
     def _extension_dir(self, profile: dict) -> str:
         cleanup_stale_newtab_extensions(

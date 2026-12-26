@@ -120,8 +120,25 @@ def test_build_report_canvas_noise_detected():
     signals["canvas"] = {"first": 111, "second": 222}
     report = build_report(signals, profile)
     canvas = next(c for c in report["checks"] if c["id"] == "canvas")
-    assert canvas["status"] == "pass"
+    assert canvas["status"] == "warn"
     assert "噪声" in canvas["detail"]
+
+
+def test_build_report_webrtc_real_ip_leak_and_swiftshader_warn():
+    profile = _profile()
+    signals = _signals()
+    signals["webrtcIps"] = ["8.8.8.8"]
+    signals["webgl"] = {"vendor": "Google Inc.", "renderer": "Google SwiftShader"}
+    signals["userAgentData"] = {"brands": ["HeadlessChrome"], "platform": "Windows"}
+    report = build_report(
+        signals,
+        profile,
+        geo={"ip": "1.2.3.4", "country": "US", "timezone": "America/New_York"},
+    )
+    statuses = {c["id"]: c["status"] for c in report["checks"]}
+    assert statuses["webrtc"] == "fail"
+    assert statuses["webgl"] == "warn"
+    assert statuses["ua_client_hints"] == "fail"
 
 
 def test_probe_js_is_async_function():

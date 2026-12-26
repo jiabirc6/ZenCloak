@@ -21,6 +21,10 @@
 ### 修复
 
 - **修复 `fingerprint_health_check` 探测页导航竞态（409 `Execution context was destroyed`）**：`_execute_probe` 创建临时空白页期间抑制 `_on_new_page` 自动跳转至 `start_url`，并增加瞬态上下文销毁自动重试（最多 3 次），彻底解决无头/有头模式下指纹体检被起始页重定向打断的问题
+- **v0.10.0 全维度代码审查加固（安全 / 并发 / 防风控 / 工程化）**：
+  - 安全：远程 MCP `list_profiles` 与档案导出彻底脱敏 `proxy.password`（远程同步脱敏 `proxy_rotation_url`）；远程 `open_url`/`act_page` 拦截本机与内网地址；`.crx` 导入与 `backup.py` 恢复补齐 Zip Slip/Zip Bomb 与孤立 `data/` 防护；订阅与换 IP 链接统一做 DNS 解析内网 SSRF 与 `file://` 拦截；主 API 补齐 `hmac.compare_digest`、Host 防 DNS Rebinding 与安全响应头
+  - 并发与稳定性：`workspace.py` 补齐 `_saved` 锁保护并降频进程扫描、拆出 `workspace_store.py`；`mihomo.py` 移出全局锁外下载、原子写盘、尾部日志读、并发测速独立 ID 与 64 位 `OpenProcess` 签名；`sessions.py` 清理 3 份重复 `_maximize_via_cdp` 并拆出 `cdp_ops.py`、异常退出立刻唤醒队列等待者、安全 `detach` CDP、并行 deadline join；`launchers.py` 修复 `pw.stop()` 泄漏；`ProfileStore` 加锁与原子写盘
+  - 防风控与前端：升级 `health.py` 判定标准（Canvas 同页一致性、WebRTC IPv6/CGNAT 与真实公网 IP 泄漏 `fail`、WebGL 软渲染告警、`userAgentData` Client Hints）；`consistency.py` 全量 HTTPS 与通用 UA；新增 R6 本机克隆接口 `/api/profiles/clone-local`；修复前端 2 秒轮询打断分屏 `<select>`、`formDirty` 漏标、快切档串档与 `|` 节点或搜索；`pyproject.toml` 补齐 `psutil`/`python-multipart`，新增 GitHub Actions CI（`.github/workflows/ci.yml`）
 
 ---
 

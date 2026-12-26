@@ -837,11 +837,14 @@
     }
 
     const nodes = await ensurePoolNodes(sub.id);
-    const filter = ws.nodeFilter.trim().toLowerCase();
+    const filterTerms = ws.nodeFilter
+      .split("|")
+      .map((part) => part.trim().toLowerCase())
+      .filter(Boolean);
     const visible = nodes.filter((n) => {
-      if (!filter) return true;
+      if (!filterTerms.length) return true;
       const text = `${n.name} ${n.region || ""} ${n.type || ""}`.toLowerCase();
-      return text.includes(filter);
+      return filterTerms.some((term) => text.includes(term));
     });
 
     if (!visible.length) {

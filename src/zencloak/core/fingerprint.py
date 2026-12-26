@@ -60,3 +60,64 @@ def default_profile_draft() -> dict:
         "start_url": "https://www.baidu.com",
         "headless": False,
     }
+
+
+def _nearest_supported(value: int, options: tuple[int, ...]) -> int:
+    return min(options, key=lambda opt: abs(opt - value))
+
+
+def _nearest_screen(width: int, height: int) -> tuple[int, int]:
+    return min(
+        SUPPORTED_SCREENS,
+        key=lambda pair: abs(pair[0] - width) + abs(pair[1] - height),
+    )
+
+
+def clone_local_profile_draft(name: str = "本机克隆档案") -> dict:
+    """Build a realistic profile draft cloned from the host machine's hardware/screen/locale (R6)."""
+    import locale as locale_mod
+    import os
+
+    draft = default_profile_draft()
+    draft["name"] = (name or "本机克隆档案").strip()[:40] or "本机克隆档案"
+
+    # CPU cores
+    cores = os.cpu_count() or 8
+    draft["hardware_concurrency"] = _nearest_supported(cores, HARDWARE_CONCURRENCIES)
+
+    # RAM (GB)
+    try:
+        import psutil
+
+        ram_gb = max(1, round(psutil.virtual_memory().total / (1024**3)))
+        draft["device_memory"] = _nearest_supported(ram_gb, DEVICE_MEMORIES)
+    except Exception:  # noqa: BLE001
+        pass
+
+    # Screen dimensions (Windows primary monitor)
+    try:
+        import ctypes
+
+        u32 = ctypes.WinDLL("user32", use_last_error=True)
+        sw = int(u32.GetSystemMetrics(0))
+        sh = int(u32.GetSystemMetrics(1))
+        if sw >= 800 and sh >= 600:
+            mw, mh = _nearest_screen(sw, sh)
+            draft["screen_width"] = mw
+            draft["screen_height"] = mh
+    except Exception:  # noqa: BLE001
+        pass
+
+    # Host locale (best-effort)
+    try:
+        sys_loc = locale_mod.getlocale()[0] or ""
+        if sys_loc:
+            norm = sys_loc.replace("_", "-")
+            if norm.lower().startswith("zh"):
+                draft["locale"] = "zh-CN"
+            elif norm.lower().startswith("en"):
+                draft["locale"] = "en-US"
+    except Exception:  # noqa: BLE001
+        pass
+
+    return draft

@@ -73,9 +73,25 @@ async () => {
   const canvasFirst = canvasHash();
   await sleep(50);
   const canvasSecond = canvasHash();
+  const userAgentData = navigator.userAgentData
+    ? {
+        mobile: Boolean(navigator.userAgentData.mobile),
+        platform: navigator.userAgentData.platform || null,
+        brands: Array.isArray(navigator.userAgentData.brands)
+          ? navigator.userAgentData.brands.map((b) => b.brand)
+          : [],
+      }
+    : null;
+  let voicesCount = null;
+  try {
+    if (window.speechSynthesis && window.speechSynthesis.getVoices) {
+      voicesCount = window.speechSynthesis.getVoices().length;
+    }
+  } catch (error) {}
   return {
     webdriver: navigator.webdriver,
     userAgent: navigator.userAgent,
+    userAgentData,
     language: navigator.language,
     languages: navigator.languages,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -85,6 +101,7 @@ async () => {
     hardwareConcurrency: navigator.hardwareConcurrency,
     maxTouchPoints: navigator.maxTouchPoints,
     pluginsCount: navigator.plugins.length,
+    voicesCount,
     webrtcIps,
     webgl,
     canvas: { first: canvasFirst, second: canvasSecond },
@@ -120,7 +137,25 @@ def _check(check_id: str, title: str, status: str, detail: str) -> dict:
 
 
 def _is_private_ip(ip: str) -> bool:
-    return ip.startswith(_PRIVATE_IP_PREFIXES)
+    import ipaddress
+
+    clean = str(ip or "").strip().strip("[]")
+    if clean.endswith(".local"):
+        return True
+    try:
+        obj = ipaddress.ip_address(clean)
+    except ValueError:
+        return clean.startswith(_PRIVATE_IP_PREFIXES)
+    cgnat = ipaddress.ip_network("100.64.0.0/10")
+    if isinstance(obj, ipaddress.IPv6Address) and obj.ipv4_mapped is not None:
+        obj = obj.ipv4_mapped
+    return bool(
+        obj.is_private
+        or obj.is_loopback
+        or obj.is_link_local
+        or obj.is_unspecified
+        or (obj.version == 4 and obj in cgnat)
+    )
 
 
 def build_report(signals: dict, profile: dict, geo: dict | None = None) -> dict:
@@ -217,9 +252,14 @@ def build_report(signals: dict, profile: dict, geo: dict | None = None) -> dict:
     else:
         private = [ip for ip in webrtc_ips if _is_private_ip(ip)]
         public = [ip for ip in webrtc_ips if not _is_private_ip(ip)]
+        egress_ip = geo.get("ip") if isinstance(geo, dict) else None
         if public:
-            status = "warn"
-            detail = f"WebRTC 暴露公网地址: {', '.join(public)}"
+            if egress_ip and any(ip != egress_ip for ip in public):
+                status = "fail"
+                detail = f"WebRTC 暴露非代理出口的真实公网地址: {', '.join(public)}（代理出口 {egress_ip}）"
+            else:
+                status = "warn"
+                detail = f"WebRTC 暴露公网地址: {', '.join(public)}"
         elif private:
             status = "warn"
             detail = f"WebRTC 暴露本地地址: {', '.join(private)}"
@@ -236,7 +276,12 @@ def build_report(signals: dict, profile: dict, geo: dict | None = None) -> dict:
         )
     elif first != second:
         checks.append(
-            _check("canvas", "Canvas 指纹", "pass", "两次读取结果不同，噪声已启用")
+            _check(
+                "canvas",
+                "Canvas 指纹",
+                "warn",
+                "同页两次读取结果抖动，易被风控识别为 Canvas 噪声注入",
+            )
         )
     else:
         checks.append(
@@ -244,7 +289,7 @@ def build_report(signals: dict, profile: dict, geo: dict | None = None) -> dict:
                 "canvas",
                 "Canvas 指纹",
                 "pass",
-                f"读取稳定（hash {first}）",
+                f"同页读取稳定一致（hash {first}）",
             )
         )
 
@@ -286,12 +331,35 @@ def build_report(signals: dict, profile: dict, geo: dict | None = None) -> dict:
 
     webgl = signals.get("webgl")
     if webgl:
+        renderer = str(webgl.get("renderer") or "")
+        vendor = str(webgl.get("vendor") or "")
+        soft_render = any(
+            marker in renderer.lower()
+            for marker in ("swiftshader", "llvmpipe", "microsoft basic render")
+        )
         checks.append(
             _check(
                 "webgl",
                 "WebGL 信息",
-                "pass",
-                f"{webgl.get('vendor') or '?'} / {webgl.get('renderer') or '?'}",
+                "warn" if soft_render else "pass",
+                (
+                    f"检测到软渲染器（易触发风控）: {vendor or '?'} / {renderer or '?'}"
+                    if soft_render
+                    else f"{vendor or '?'} / {renderer or '?'}"
+                ),
+            )
+        )
+
+    ua_data = signals.get("userAgentData")
+    if isinstance(ua_data, dict):
+        brands = [str(b) for b in (ua_data.get("brands") or [])]
+        has_headless_brand = any("headless" in b.lower() for b in brands)
+        checks.append(
+            _check(
+                "ua_client_hints",
+                "UA Client Hints",
+                "fail" if has_headless_brand else "pass",
+                f"brands={', '.join(brands) or '无'} / platform={ua_data.get('platform') or '?'}",
             )
         )
 

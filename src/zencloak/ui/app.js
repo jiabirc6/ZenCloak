@@ -1623,21 +1623,23 @@ async function runHealthCheck() {
 function renderHealthReport(report) {
   const { pass, warn, fail } = report.summary;
   $("healthSummary").innerHTML =
-    `<span class="health-pill pass">通过 ${pass}</span>` +
-    `<span class="health-pill warn">警告 ${warn}</span>` +
-    `<span class="health-pill fail">风险 ${fail}</span>`;
+    `<span class="health-pill pass">通过 ${Number(pass) || 0}</span>` +
+    `<span class="health-pill warn">警告 ${Number(warn) || 0}</span>` +
+    `<span class="health-pill fail">风险 ${Number(fail) || 0}</span>`;
   $("healthList").innerHTML = report.checks
-    .map(
-      (check) => `
-      <div class="health-item ${check.status}">
+    .map((check) => {
+      const st = escapeHtml(check.status || "warn");
+      const label = escapeHtml(HEALTH_STATUS_TEXT[check.status] || check.status || "");
+      return `
+      <div class="health-item ${st}">
         <span class="health-dot"></span>
         <div class="health-text">
           <strong>${escapeHtml(check.title)}</strong>
           <small>${escapeHtml(check.detail)}</small>
         </div>
-        <span class="health-status">${HEALTH_STATUS_TEXT[check.status] || check.status}</span>
-      </div>`
-    )
+        <span class="health-status">${label}</span>
+      </div>`;
+    })
     .join("");
   if (window.lucide) window.lucide.createIcons();
 }
@@ -2250,6 +2252,7 @@ function bindEvents() {
     if (event.key === "Escape" && !$("restoreModal").hidden) $("restoreModal").hidden = true;
     if (event.key === "Escape" && !$("proxyUriModal").hidden) $("proxyUriModal").hidden = true;
     if (event.key === "Escape" && !$("proxyTrafficModal").hidden) $("proxyTrafficModal").hidden = true;
+    if (event.key === "Escape" && !$("settingsModal").hidden) $("settingsModal").hidden = true;
   });
 
   for (const tab of document.querySelectorAll(".tab")) {

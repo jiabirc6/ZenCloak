@@ -10,7 +10,7 @@ import json
 import urllib.request
 
 IPINFO_URL = "https://ipinfo.io/json"
-IPAPI_URL = "http://ip-api.com/json"
+IPAPI_URL = "https://ipwho.is/"
 
 
 class ConsistencyError(RuntimeError):
@@ -27,7 +27,7 @@ def _fetch_json(
     )
     opener = urllib.request.build_opener(*handlers)
     request = urllib.request.Request(
-        url, headers={"User-Agent": "Mozilla/5.0 ZenCloak"}
+        url, headers={"User-Agent": "Mozilla/5.0"}
     )
     with opener.open(request, timeout=timeout) as response:
         return json.loads(response.read().decode("utf-8"))
@@ -46,14 +46,20 @@ def lookup_ip_geo(
         except Exception as exc:  # noqa: BLE001 - try the next provider
             last_error = exc
             continue
+        tz_raw = data.get("timezone")
+        tz_val = tz_raw.get("id") if isinstance(tz_raw, dict) else tz_raw
         geo = {
             "ip": data.get("ip") or data.get("query"),
-            # countryCode 是 ISO 码（两家都有）；ip-api 的 country 是全称
-            # （"United States"），只在拿不到码时兜底。
-            "country": (data.get("countryCode") or data.get("country") or "").upper()
+            # countryCode / country_code 是 ISO 码；country 可能是全称，只在拿不到码时兜底。
+            "country": (
+                data.get("countryCode")
+                or data.get("country_code")
+                or data.get("country")
+                or ""
+            ).upper()
             or None,
             "city": data.get("city"),
-            "timezone": data.get("timezone"),
+            "timezone": tz_val,
         }
         if geo["ip"]:
             return geo

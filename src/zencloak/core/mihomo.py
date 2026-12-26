@@ -163,8 +163,10 @@ def _download_binary(bin_dir: Path) -> Path:
             if not exe_names:
                 raise MihomoError("mihomo 压缩包中未找到可执行文件")
             target = bin_dir / "mihomo.exe"
-            with archive.open(exe_names[0]) as source, target.open("wb") as handle:
+            tmp_target = bin_dir / "mihomo.exe.tmp"
+            with archive.open(exe_names[0]) as source, tmp_target.open("wb") as handle:
                 shutil.copyfileobj(source, handle)
+            tmp_target.replace(target)
         return target
     except Exception as exc:
         if isinstance(exc, MihomoError):
@@ -581,13 +583,19 @@ class ProxyManager:
         }
 
     def recent_traffic(self, profile_id: str, limit: int = 80) -> list[dict[str, str]]:
-        """Return recent outbound connection entries from the profile's mihomo.log."""
+        """Return recent outbound connection entries from the tail of mihomo.log."""
         runtime_dir = self._runtime_dir(profile_id)
         log_path = runtime_dir / "mihomo.log"
         if not log_path.exists():
             return []
         try:
-            lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+            max_tail_bytes = 256 * 1024
+            with log_path.open("rb") as fh:
+                fh.seek(0, os.SEEK_END)
+                size = fh.tell()
+                fh.seek(max(0, size - max_tail_bytes))
+                raw = fh.read()
+            lines = raw.decode("utf-8", errors="replace").splitlines()
         except OSError:
             return []
         entries: list[dict[str, str]] = []

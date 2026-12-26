@@ -33,7 +33,7 @@ from zencloak.core.extensions import (
     list_user_extensions,
     remove_user_extension,
 )
-from zencloak.core.fingerprint import default_profile_draft
+from zencloak.core.fingerprint import clone_local_profile_draft, default_profile_draft
 from zencloak.core.health import build_report
 from zencloak.core.launchers import KERNELS, kernel_availability
 from zencloak.core.mihomo import MihomoError, ProxyManager
@@ -101,16 +101,23 @@ def create_app(
 
     @app.middleware("http")
     async def require_api_token(request: Request, call_next):
-        if api_token is None:
-            return await call_next(request)
-        if not request.url.path.startswith("/api/") or request.method == "OPTIONS":
-            return await call_next(request)
-        if request.url.path == "/api/health":
-            return await call_next(request)
-        auth = request.headers.get("authorization") or ""
-        if not hmac.compare_digest(auth, f"Bearer {api_token}"):
-            return JSONResponse(status_code=401, content={"detail": "未授权"})
-        return await call_next(request)
+        if request.url.path.startswith("/api/"):
+            raw_host = (request.headers.get("host") or "").split(":", 1)[0].strip("[]").lower()
+            if raw_host and raw_host not in {"127.0.0.1", "localhost", "::1", "testserver"}:
+                return JSONResponse(status_code=421, content={"detail": "本地 API 仅允许本机访问"})
+        if (
+            api_token is not None
+            and request.url.path.startswith("/api/")
+            and request.method != "OPTIONS"
+            and request.url.path != "/api/health"
+        ):
+            auth = request.headers.get("authorization") or ""
+            if not hmac.compare_digest(auth, f"Bearer {api_token}"):
+                return JSONResponse(status_code=401, content={"detail": "未授权"})
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        return response
 
     def profile_or_404(profile_id: str) -> dict:
         try:
@@ -146,6 +153,19 @@ def create_app(
             return store.create_profile(payload)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/profiles/clone-local")
+    def clone_local_profile(payload: dict[str, Any] | None = None) -> dict:
+        """Create a profile draft cloned from the host machine's hardware & screen (R6)."""
+        name = str((payload or {}).get("name") or "本机克隆档案")
+        create = bool((payload or {}).get("create", False))
+        draft = clone_local_profile_draft(name=name)
+        if create:
+            try:
+                return store.create_profile(draft)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return draft
 
     @app.get("/api/profiles/{profile_id}")
     def get_profile(profile_id: str) -> dict:

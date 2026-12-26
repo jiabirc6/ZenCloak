@@ -1,5 +1,6 @@
 import json
 import shutil
+import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -66,6 +67,7 @@ class ProfileStore:
 
     def __init__(self, root: str | Path, auto_init: bool = True) -> None:
         self.root = Path(root)
+        self._lock = threading.RLock()
         self.profiles_dir = self.root / "profiles"
         self.data_dir = self.root / "data"
         self.recycle_bin_dir = self.root / "recycle-bin"
@@ -112,22 +114,28 @@ class ProfileStore:
         return resolve_within(self.data_dir, profile_id, *parts)
 
     def _write(self, profile: dict) -> None:
-        with self._path(profile["id"]).open("w", encoding="utf-8") as handle:
-            json.dump(_serialize_profile(profile), handle, ensure_ascii=False, indent=2)
+        path = self._path(profile["id"])
+        tmp = path.with_suffix(".json.tmp")
+        with self._lock:
+            with tmp.open("w", encoding="utf-8") as handle:
+                json.dump(_serialize_profile(profile), handle, ensure_ascii=False, indent=2)
+            tmp.replace(path)
 
     def _read(self, profile_id: str) -> dict | None:
         path = self._path(profile_id)
-        if not path.exists():
-            return None
-        with path.open("r", encoding="utf-8") as handle:
-            return _deserialize_profile(json.load(handle))
+        with self._lock:
+            if not path.exists():
+                return None
+            with path.open("r", encoding="utf-8") as handle:
+                return _deserialize_profile(json.load(handle))
 
     def list_profiles(self) -> list[dict]:
-        profiles = []
-        for path in sorted(self.profiles_dir.glob("*.json")):
-            with path.open("r", encoding="utf-8") as handle:
-                profiles.append(_deserialize_profile(json.load(handle)))
-        return sorted(profiles, key=lambda item: item["created_at"])
+        with self._lock:
+            profiles = []
+            for path in sorted(self.profiles_dir.glob("*.json")):
+                with path.open("r", encoding="utf-8") as handle:
+                    profiles.append(_deserialize_profile(json.load(handle)))
+            return sorted(profiles, key=lambda item: item["created_at"])
 
     def get_profile(self, profile_id: str) -> dict | None:
         return self._read(profile_id)

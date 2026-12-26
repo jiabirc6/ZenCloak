@@ -193,3 +193,44 @@ def test_session_drain_wakes_waiters_immediately_on_launch_error(tmp_path):
     # Wait for error state; queued probe should fail fast, not wait 30s
     with pytest.raises(SessionError):
         mgr.run_probe(profile["id"], timeout=5.0)
+
+
+def test_main_api_host_rebinding_protection_security_headers_and_clone_local(tmp_path):
+    store = ProfileStore(tmp_path, auto_init=True)
+
+    class _DummySessions:
+        data_root = store.data_dir
+
+        def status(self, profile_id=None):
+            return {"profile_id": profile_id, "status": "stopped"} if profile_id else []
+
+    local_token = "local-tok"
+    app = create_app(store, _DummySessions(), api_token=local_token)
+    local_auth = {"Authorization": f"Bearer {local_token}"}
+
+    with TestClient(app) as client:
+        # Disallowed Host on /api/* -> 421 DNS rebinding protection
+        bad = client.get(
+            "/api/profiles",
+            headers={**local_auth, "Host": "evil.attacker.com"},
+        )
+        assert bad.status_code == 421
+
+        # Security headers present on valid response
+        ok = client.get("/api/health")
+        assert ok.status_code == 200
+        assert ok.headers.get("x-content-type-options") == "nosniff"
+        assert ok.headers.get("x-frame-options") == "DENY"
+
+        # R6 clone-local draft & create
+        cloned = client.post(
+            "/api/profiles/clone-local",
+            headers=local_auth,
+            json={"name": "本机指纹克隆", "create": True},
+        )
+        assert cloned.status_code == 200
+        body = cloned.json()
+        assert body["name"] == "本机指纹克隆"
+        assert body["id"]
+        assert body["hardware_concurrency"] in {2, 4, 8, 12, 16}
+        assert body["device_memory"] in {4, 8, 16, 32}
