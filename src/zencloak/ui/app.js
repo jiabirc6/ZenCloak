@@ -2117,6 +2117,25 @@ function bindEvents() {
   document.querySelectorAll(".style-card[data-style-choice]").forEach((card) => {
     card.addEventListener("click", () => applyUiStyle(card.dataset.styleChoice));
   });
+  document.querySelectorAll(".settings-tab[data-settings-tab]").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      const target = tab.dataset.settingsTab;
+      document.querySelectorAll(".settings-tab[data-settings-tab]").forEach((t) => {
+        const active = t.dataset.settingsTab === target;
+        t.classList.toggle("active", active);
+        t.setAttribute("aria-selected", String(active));
+      });
+      document.querySelectorAll(".settings-pane[data-settings-pane]").forEach((p) => {
+        p.classList.toggle("active", p.dataset.settingsPane === target);
+      });
+    });
+  });
+  if ($("seedRandomBtn")) {
+    $("seedRandomBtn").addEventListener("click", () => {
+      $("seed").value = String(Math.floor(10000 + Math.random() * 90000));
+      markFormDirty();
+    });
+  }
   if ($("remoteMcpBindAll")) {
     $("remoteMcpBindAll").addEventListener("change", (event) => {
       if (event.target.checked) {

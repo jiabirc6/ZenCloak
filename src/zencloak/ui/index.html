@@ -178,7 +178,12 @@
             </div>
             <div class="field">
               <label for="seed">指纹种子</label>
-              <input id="seed" type="number" min="10000" max="99999" step="1">
+              <div class="inline-row">
+                <input id="seed" type="number" min="10000" max="99999" step="1">
+                <button id="seedRandomBtn" class="btn" type="button" title="随机生成新指纹种子">
+                  <i data-lucide="dices"></i>
+                </button>
+              </div>
             </div>
             <div class="field">
               <label for="timezone">时区</label>
@@ -307,34 +312,36 @@
                 </optgroup>
               </select>
             </div>
-            <div class="field">
-              <label for="screen">屏幕</label>
-              <select id="screen">
-                <option value="1366x768">1366 x 768</option>
-                <option value="1440x900">1440 x 900</option>
-                <option value="1536x864">1536 x 864</option>
-                <option value="1920x1080">1920 x 1080</option>
-                <option value="2560x1440">2560 x 1440</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="hardwareConcurrency">CPU 核数</label>
-              <select id="hardwareConcurrency">
-                <option value="2">2</option>
-                <option value="4">4</option>
-                <option value="8">8</option>
-                <option value="12">12</option>
-                <option value="16">16</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="deviceMemory">设备内存</label>
-              <select id="deviceMemory">
-                <option value="4">4 GB</option>
-                <option value="8">8 GB</option>
-                <option value="16">16 GB</option>
-                <option value="32">32 GB</option>
-              </select>
+            <div class="field full field-row-3">
+              <div class="field">
+                <label for="screen">屏幕</label>
+                <select id="screen">
+                  <option value="1366x768">1366 x 768</option>
+                  <option value="1440x900">1440 x 900</option>
+                  <option value="1536x864">1536 x 864</option>
+                  <option value="1920x1080">1920 x 1080</option>
+                  <option value="2560x1440">2560 x 1440</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="hardwareConcurrency">CPU 核数</label>
+                <select id="hardwareConcurrency">
+                  <option value="2">2 核</option>
+                  <option value="4">4 核</option>
+                  <option value="8">8 核</option>
+                  <option value="12">12 核</option>
+                  <option value="16">16 核</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="deviceMemory">设备内存</label>
+                <select id="deviceMemory">
+                  <option value="4">4 GB</option>
+                  <option value="8">8 GB</option>
+                  <option value="16">16 GB</option>
+                  <option value="32">32 GB</option>
+                </select>
+              </div>
             </div>
             <div class="field full">
               <label for="userAgent">User-Agent</label>
@@ -343,30 +350,41 @@
           </div>
 
           <div class="view" data-view="proxy">
-            <div class="field full toggle-field">
-              <label class="toggle">
-                <input id="proxyBuiltin" type="checkbox">
-                <span>启用内置 Mihomo 代理</span>
-              </label>
+            <div class="field full setting-card">
+              <div class="setting-card-title">代理模式</div>
+              <div class="setting-row">
+                <div class="setting-row-text">
+                  <span class="setting-row-label">启用内置 Mihomo 代理</span>
+                  <span class="setting-row-desc">使用订阅或节点池自动代理，关闭后可切换为手动代理或直连</span>
+                </div>
+                <label class="toggle">
+                  <input id="proxyBuiltin" type="checkbox">
+                </label>
+              </div>
+              <div class="setting-row">
+                <div class="setting-row-text">
+                  <span class="setting-row-label">国内网站直连</span>
+                  <span class="setting-row-desc">淘宝 / 京东 / 腾讯系等走本机网络，其余流量走所选代理节点</span>
+                </div>
+                <label class="toggle">
+                  <input id="cnDirect" type="checkbox">
+                </label>
+              </div>
             </div>
-            <div class="field full toggle-field">
-              <label class="toggle">
-                <input id="cnDirect" type="checkbox">
-                <span>国内网站直连（淘宝/京东/腾讯系等走本机网络，其余走代理节点）</span>
-              </label>
-            </div>
-            <div id="builtinProxySection">
+
+            <div id="builtinProxySection" class="field full setting-card">
+              <div class="setting-card-title">内置订阅与节点</div>
               <div class="field full">
-                <label for="proxyImportUrl">订阅地址</label>
+                <label for="proxyImportUrl">导入订阅或分享链接</label>
                 <div class="inline-row">
-                  <input id="proxyImportName" type="text" placeholder="名称（可选）" style="flex:0 0 150px">
+                  <input id="proxyImportName" type="text" placeholder="名称（可选）" style="flex:0 0 140px">
                   <input id="proxyImportUrl" type="url" placeholder="https://example.com/config.yaml">
                   <button id="proxyImportBtn" class="btn" type="button">导入订阅</button>
                   <button id="proxyImportUriBtn" class="btn" type="button" title="粘贴单行或多行代理分享链接">导入单链</button>
                 </div>
               </div>
               <div class="field full">
-                <label for="proxySubscription">订阅</label>
+                <label for="proxySubscription">当前订阅</label>
                 <div class="inline-row">
                   <select id="proxySubscription"></select>
                   <button id="proxyRenameBtn" class="btn" type="button" title="重命名当前订阅">
@@ -380,177 +398,204 @@
                   </button>
                 </div>
               </div>
-              <div class="field">
-                <label for="proxyRegion">地区</label>
-                <select id="proxyRegion">
-                  <option value="">全部地区</option>
-                </select>
-              </div>
-              <div class="field">
-                <label for="proxyNodeTrigger">出口节点</label>
-                <div class="node-select">
-                  <button type="button" id="proxyNodeTrigger" class="node-trigger" disabled>
-                    <span class="node-name">选择节点</span>
-                  </button>
-                  <div id="proxyNodeList" class="node-list" hidden></div>
+              <div class="field-row-2">
+                <div class="field">
+                  <label for="proxyRegion">地区筛选</label>
+                  <select id="proxyRegion">
+                    <option value="">全部地区</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="proxyNodeTrigger">出口节点</label>
+                  <div class="node-select">
+                    <button type="button" id="proxyNodeTrigger" class="node-trigger" disabled>
+                      <span class="node-name">选择节点</span>
+                    </button>
+                    <div id="proxyNodeList" class="node-list" hidden></div>
+                  </div>
                 </div>
               </div>
-              <div class="field full">
-                <div class="inline-row">
-                  <button id="proxyTestBtn" class="btn" type="button" title="选了地区则测该地区全部节点，否则只测当前节点">
-                    <i data-lucide="gauge"></i>测速
-                  </button>
-                  <button id="proxyTrafficBtn" class="btn" type="button" title="查看当前档案代理外联域名">
-                    <i data-lucide="radar"></i>外联日志
-                  </button>
-                  <span id="proxyStatusText" class="muted"></span>
-                </div>
+              <div class="inline-row">
+                <button id="proxyTestBtn" class="btn" type="button" title="选了地区则测该地区全部节点，否则只测当前节点">
+                  <i data-lucide="gauge"></i>测速
+                </button>
+                <button id="proxyTrafficBtn" class="btn" type="button" title="查看当前档案代理外联域名">
+                  <i data-lucide="radar"></i>外联日志
+                </button>
+                <span id="proxyStatusText" class="muted"></span>
               </div>
             </div>
-            <div id="manualProxySection">
-              <div class="field full toggle-field">
+
+            <div id="manualProxySection" class="field full setting-card">
+              <div class="setting-row">
+                <div class="setting-row-text">
+                  <span class="setting-row-label">启用手动代理（HTTP / SOCKS5）</span>
+                  <span class="setting-row-desc">填写单节点主机与端口，密码经本机 DPAPI 加密保存</span>
+                </div>
                 <label class="toggle">
                   <input id="proxyEnabled" type="checkbox">
-                  <span>启用手动代理（HTTP / SOCKS5）</span>
                 </label>
               </div>
-              <div class="field">
-                <label for="proxyType">代理协议</label>
-                <select id="proxyType">
-                  <option value="http">HTTP</option>
-                  <option value="socks5">SOCKS5</option>
-                </select>
+              <div class="manual-proxy-row1">
+                <div class="field">
+                  <label for="proxyType">代理协议</label>
+                  <select id="proxyType">
+                    <option value="http">HTTP</option>
+                    <option value="socks5">SOCKS5</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="proxyHost">主机</label>
+                  <input id="proxyHost" type="text" placeholder="proxy.example.com">
+                </div>
+                <div class="field">
+                  <label for="proxyPort">端口</label>
+                  <input id="proxyPort" type="number" min="1" max="65535" placeholder="8080">
+                </div>
               </div>
-              <div class="field">
-                <label for="proxyHost">主机</label>
-                <input id="proxyHost" type="text" placeholder="proxy.example.com">
-              </div>
-              <div class="field">
-                <label for="proxyPort">端口</label>
-                <input id="proxyPort" type="number" min="1" max="65535" placeholder="8080">
-              </div>
-              <div class="field">
-                <label for="proxyUsername">用户名</label>
-                <input id="proxyUsername" type="text" autocomplete="off">
-              </div>
-              <div class="field">
-                <label for="proxyPassword">密码</label>
-                <input id="proxyPassword" type="password" autocomplete="new-password">
+              <div class="field-row-2">
+                <div class="field">
+                  <label for="proxyUsername">用户名</label>
+                  <input id="proxyUsername" type="text" autocomplete="off" placeholder="可选">
+                </div>
+                <div class="field">
+                  <label for="proxyPassword">密码</label>
+                  <input id="proxyPassword" type="password" autocomplete="new-password" placeholder="可选">
+                </div>
               </div>
             </div>
-            <div class="field full">
-              <label for="proxyRotationUrl">代理换 IP 链接（可选，如家宽/动态住宅刷新接口）</label>
-              <div class="inline-row">
-                <input id="proxyRotationUrl" type="url" placeholder="https://api.provider.com/rotate?token=...">
-                <button id="proxyRotateBtn" class="btn" type="button" title="调用换 IP 接口并重测出口">
-                  <i data-lucide="refresh-ccw"></i>换 IP
-                </button>
+
+            <div class="field full setting-card">
+              <div class="field full">
+                <label for="proxyRotationUrl">代理换 IP 链接（可选）</label>
+                <div class="inline-row">
+                  <input id="proxyRotationUrl" type="url" placeholder="https://api.provider.com/rotate?token=...">
+                  <button id="proxyRotateBtn" class="btn" type="button" title="调用换 IP 接口并重测出口">
+                    <i data-lucide="refresh-ccw"></i>换 IP
+                  </button>
+                </div>
               </div>
             </div>
           </div>
 
           <div class="view" data-view="behavior">
-            <div class="field full toggle-field">
-              <label class="toggle">
-                <input id="humanize" type="checkbox">
-                <span>类人行为</span>
-              </label>
-              <label class="toggle toggle-inline">
-                <input id="autoTimezone" type="checkbox">
-                <span>启动时按出口 IP 自动对齐时区</span>
-              </label>
-            </div>
-            <div class="field">
-              <label for="humanPreset">行为预置</label>
-              <select id="humanPreset">
-                <option value="default">Default</option>
-                <option value="careful">Careful</option>
-                <option value="quick">Quick</option>
-              </select>
-            </div>
-            <div class="field full toggle-field">
-              <label class="toggle">
-                <input id="translateButton" type="checkbox">
-                <span>页面浮动翻译按钮（会在每个网页注入元素，介意指纹一致性请保持关闭；右键菜单与 Alt+Shift+T 不受影响）</span>
-              </label>
-            </div>
-            <div class="field full toggle-field">
-              <label class="toggle">
-                <input id="cdpAttach" type="checkbox">
-                <span>暴露 CDP 调试端口（供外部 Playwright / Selenium 脚本 attach，见 docs/attach.md；本机任意进程可完全控制该浏览器，慎用）</span>
-              </label>
-            </div>
-            <div class="field full toggle-field">
-              <label class="toggle">
-                <input id="spoofVoices" type="checkbox">
-                <span>语音包伪装（按档案语言重写 TTS 语音列表，修复「语音包国家 ↔ IP 国家」异常；若检测站报 toString 篡改可关闭）</span>
-              </label>
-            </div>
-            <div class="field full">
-              <label for="downloadDir">下载目录</label>
-              <div class="path-picker">
-                <input id="downloadDir" type="text" placeholder="留空则保存在 ZenCloak 数据目录下（不易找到）">
-                <button id="pickDownloadDir" class="btn" type="button">
-                  <i data-lucide="folder-open"></i>选择
-                </button>
-                <button id="openDownloadDir" class="btn" type="button">
-                  <i data-lucide="external-link"></i>打开
-                </button>
-                <button id="clearDownloadDir" class="btn" type="button" title="恢复为默认目录">
-                  <i data-lucide="rotate-ccw"></i>
-                </button>
+            <div class="field full setting-card">
+              <div class="setting-card-title">自动化与防风控</div>
+              <div class="setting-row">
+                <div class="setting-row-text">
+                  <span class="setting-row-label">类人行为</span>
+                  <span class="setting-row-desc">模拟真实鼠标轨迹、输入节律与滚动加速度</span>
+                </div>
+                <div class="setting-row-ctrl">
+                  <select id="humanPreset" class="compact-select" aria-label="行为预置">
+                    <option value="default">Default</option>
+                    <option value="careful">Careful</option>
+                    <option value="quick">Quick</option>
+                  </select>
+                  <label class="toggle">
+                    <input id="humanize" type="checkbox">
+                  </label>
+                </div>
               </div>
-              <p class="hint">此档案在浏览器内下载的文件默认保存到这里。可填本机任意目录，例如 <code>D:\下载</code>；留空则用档案自带的下载目录。</p>
-            </div>
-            <div class="field full">
-              <label for="exportDir">导出目录</label>
-              <div class="path-picker">
-                <input id="exportDir" type="text" placeholder="留空则保存在 ZenCloak 数据目录的 exports 下">
-                <button id="pickExportDir" class="btn" type="button">
-                  <i data-lucide="folder-open"></i>选择
-                </button>
-                <button id="openExportDir" class="btn" type="button">
-                  <i data-lucide="external-link"></i>打开
-                </button>
-                <button id="clearExportDir" class="btn" type="button" title="恢复为默认导出目录">
-                  <i data-lucide="rotate-ccw"></i>
-                </button>
+              <div class="setting-row">
+                <div class="setting-row-text">
+                  <span class="setting-row-label">启动时按出口 IP 自动对齐时区</span>
+                  <span class="setting-row-desc">避免代理地区与浏览器时区不一致触发风控</span>
+                </div>
+                <label class="toggle">
+                  <input id="autoTimezone" type="checkbox">
+                </label>
+              </div>
+              <div class="setting-row">
+                <div class="setting-row-text">
+                  <span class="setting-row-label">语音包伪装</span>
+                  <span class="setting-row-desc">按档案语言重写 TTS 语音列表，修复「语音包国家 ↔ IP 国家」异常</span>
+                </div>
+                <label class="toggle">
+                  <input id="spoofVoices" type="checkbox">
+                </label>
+              </div>
+              <div class="setting-row">
+                <div class="setting-row-text">
+                  <span class="setting-row-label">页面浮动翻译按钮</span>
+                  <span class="setting-row-desc">会在网页注入元素，介意指纹一致性请保持关闭（右键菜单与 Alt+Shift+T 不受影响）</span>
+                </div>
+                <label class="toggle">
+                  <input id="translateButton" type="checkbox">
+                </label>
+              </div>
+              <div class="setting-row">
+                <div class="setting-row-text">
+                  <span class="setting-row-label">暴露 CDP 调试端口</span>
+                  <span class="setting-row-desc">供外部 Playwright / Selenium 脚本 attach；本机任意进程可完全控制该浏览器，慎用</span>
+                </div>
+                <label class="toggle">
+                  <input id="cdpAttach" type="checkbox">
+                </label>
               </div>
             </div>
-            <div class="field full">
-              <label>Cookie（登录态）</label>
-              <div class="path-picker">
-                <button id="exportCookiesBtn" class="btn" type="button">
-                  <i data-lucide="download"></i>导出 Cookie
-                </button>
-                <button id="importCookiesBtn" class="btn" type="button">
-                  <i data-lucide="upload"></i>导入 Cookie
-                </button>
+
+            <div class="field full setting-card">
+              <div class="setting-card-title">目录与登录态（Cookie）</div>
+              <div class="field full">
+                <label for="downloadDir">下载目录</label>
+                <div class="path-picker">
+                  <input id="downloadDir" type="text" placeholder="留空则保存在 ZenCloak 数据目录下">
+                  <button id="pickDownloadDir" class="btn" type="button">
+                    <i data-lucide="folder-open"></i>选择
+                  </button>
+                  <button id="openDownloadDir" class="btn" type="button">
+                    <i data-lucide="external-link"></i>打开
+                  </button>
+                  <button id="clearDownloadDir" class="btn" type="button" title="恢复为默认目录">
+                    <i data-lucide="rotate-ccw"></i>
+                  </button>
+                </div>
               </div>
-              <p class="hint">
-                导出为 cookies.txt（兼容常见扩展与 <code>curl</code>）或 JSON，
-                落到上面的导出目录。Cookie 值由 Windows 用户绑定的密钥加密，
-                导入前请先停止该档案。
-              </p>
+              <div class="field full">
+                <label for="exportDir">导出目录</label>
+                <div class="path-picker">
+                  <input id="exportDir" type="text" placeholder="留空则保存在 ZenCloak 数据目录的 exports 下">
+                  <button id="pickExportDir" class="btn" type="button">
+                    <i data-lucide="folder-open"></i>选择
+                  </button>
+                  <button id="openExportDir" class="btn" type="button">
+                    <i data-lucide="external-link"></i>打开
+                  </button>
+                  <button id="clearExportDir" class="btn" type="button" title="恢复为默认导出目录">
+                    <i data-lucide="rotate-ccw"></i>
+                  </button>
+                </div>
+              </div>
+              <div class="setting-row setting-row-compact">
+                <div class="setting-row-text">
+                  <span class="setting-row-label">Cookie（登录态）</span>
+                  <span class="setting-row-desc">支持 cookies.txt（Netscape）或 JSON 格式，导入前请先停止该档案</span>
+                </div>
+                <div class="setting-row-ctrl">
+                  <button id="exportCookiesBtn" class="btn" type="button">
+                    <i data-lucide="download"></i>导出
+                  </button>
+                  <button id="importCookiesBtn" class="btn" type="button">
+                    <i data-lucide="upload"></i>导入
+                  </button>
+                </div>
+              </div>
             </div>
-            <div class="field full">
-              <label>浏览器扩展</label>
+
+            <div class="field full setting-card">
+              <div class="setting-card-title">浏览器扩展</div>
               <div id="extensionList" class="extension-list"></div>
               <div class="path-picker">
                 <input id="extensionStoreId" type="text" placeholder="商店链接或扩展 ID（可选，固定官方 ID 用）">
                 <button id="importExtensionDir" class="btn" type="button">
-                  <i data-lucide="folder-open"></i>导入扩展目录
+                  <i data-lucide="folder-open"></i>导入目录
                 </button>
                 <button id="importExtensionCrx" class="btn" type="button">
-                  <i data-lucide="package"></i>导入 .crx 安装包
+                  <i data-lucide="package"></i>导入 .crx
                 </button>
               </div>
-              <p class="hint">
-                导入未打包的扩展目录或 .crx 安装包，导入后（重启档案）自动加载。
-                商店插件建议顺手填上商店链接或扩展 ID——部分站点（如 muse.ai）
-                只认官方扩展 ID，不填会加载成功但连不上。
-                也可以直接在浏览器 <code>chrome://extensions</code> 用开发者模式加载。
-              </p>
+              <p class="hint">导入后重启档案生效；商店插件建议顺手填入商店链接或扩展 ID 以固定官方 ID。</p>
             </div>
           </div>
         </form>
@@ -666,123 +711,147 @@
   </div>
 
   <div id="settingsModal" class="modal-backdrop" hidden>
-    <div class="modal">
+    <div class="modal modal-settings">
       <div class="modal-head">
-        <h2>设置</h2>
+        <div class="settings-head-left">
+          <h2>设置</h2>
+          <div class="settings-tabs" role="tablist" aria-label="设置分类">
+            <button class="settings-tab active" type="button" data-settings-tab="appearance" role="tab" aria-selected="true">外观与风格</button>
+            <button class="settings-tab" type="button" data-settings-tab="remote-mcp" role="tab" aria-selected="false">远程 MCP</button>
+          </div>
+        </div>
         <button id="settingsCloseBtn" class="btn" type="button"><i data-lucide="x"></i>关闭</button>
       </div>
       <div class="modal-body">
-        <section class="settings-section">
-          <h3 class="settings-title">外观</h3>
-          <div class="theme-picker" role="radiogroup" aria-label="外观">
-            <button class="theme-card" type="button" data-theme-choice="light" role="radio" aria-checked="false">
-              <i data-lucide="sun"></i>
-              <span>浅色</span>
-            </button>
-            <button class="theme-card" type="button" data-theme-choice="dark" role="radio" aria-checked="false">
-              <i data-lucide="moon"></i>
-              <span>深色</span>
-            </button>
-            <button class="theme-card" type="button" data-theme-choice="system" role="radio" aria-checked="false">
-              <i data-lucide="monitor"></i>
-              <span>跟随系统</span>
-            </button>
-          </div>
-          <p class="modal-hint">跟随系统时会随 Windows 的浅色 / 深色设置自动切换。</p>
-        </section>
-        <section class="settings-section">
-          <h3 class="settings-title">界面风格</h3>
-          <div class="theme-picker" role="radiogroup" aria-label="界面风格">
-            <button class="style-card" type="button" data-style-choice="glass" role="radio" aria-checked="true">
-              <i data-lucide="sparkles"></i>
-              <span>液态玻璃（苹果风）</span>
-            </button>
-            <button class="style-card" type="button" data-style-choice="classic" role="radio" aria-checked="false">
-              <i data-lucide="layout"></i>
-              <span>经典极简</span>
-            </button>
-          </div>
-          <p class="modal-hint">液态玻璃采用半透明磨砂、顶部高光与 iOS 分段控件风格。</p>
-        </section>
-        <section class="settings-section remote-mcp-section" id="remoteMcpSection">
-          <div class="remote-mcp-head">
-            <h3 class="settings-title">远程 MCP（Streamable HTTP）</h3>
-            <span id="remoteMcpBadge" class="remote-mcp-badge">未开启</span>
-          </div>
-          <div class="remote-mcp-warning" role="alert">
-            开启后，持有令牌的人可远程操控你的浏览器档案。默认仅监听 127.0.0.1，请通过你自己的隧道（Cloudflare Tunnel / Tailscale / ZeroTier）安全暴露。
-          </div>
-
-          <label class="remote-mcp-toggle">
-            <input id="remoteMcpEnabled" type="checkbox">
-            <span>开启远程 MCP 入口（独立端口仅暴露 <code>/mcp</code>）</span>
-          </label>
-
-          <div class="remote-mcp-row">
-            <label class="remote-mcp-field">
-              <span>监听端口</span>
-              <input id="remoteMcpPort" type="number" min="1024" max="65535" value="18923">
-            </label>
-            <div class="remote-mcp-field remote-mcp-endpoint-box">
-              <span>当前监听地址</span>
-              <code id="remoteMcpEndpoint">未监听</code>
+        <div class="settings-pane active" data-settings-pane="appearance">
+          <section class="settings-section">
+            <h3 class="settings-title">外观</h3>
+            <div class="theme-picker" role="radiogroup" aria-label="外观">
+              <button class="theme-card" type="button" data-theme-choice="light" role="radio" aria-checked="false">
+                <i data-lucide="sun"></i>
+                <span>浅色</span>
+              </button>
+              <button class="theme-card" type="button" data-theme-choice="dark" role="radio" aria-checked="false">
+                <i data-lucide="moon"></i>
+                <span>深色</span>
+              </button>
+              <button class="theme-card" type="button" data-theme-choice="system" role="radio" aria-checked="false">
+                <i data-lucide="monitor"></i>
+                <span>跟随系统</span>
+              </button>
             </div>
-          </div>
-
-          <label class="remote-mcp-toggle">
-            <input id="remoteMcpBindAll" type="checkbox">
-            <span>允许绑定 0.0.0.0（高风险：暴露至局域网/公网网卡，需二次确认）</span>
-          </label>
-
-          <label class="remote-mcp-field">
-            <span>允许的隧道域名（Host 头白名单，每行一个，默认放行本机）</span>
-            <textarea id="remoteMcpAllowedHosts" rows="2" placeholder="例如：mcp.example.com"></textarea>
-          </label>
-
-          <div class="remote-mcp-actions">
-            <button id="remoteMcpSaveBtn" class="btn primary" type="button">保存远程 MCP 设置</button>
-          </div>
-
-          <div class="remote-mcp-subblock">
-            <div class="remote-mcp-subtitle">独立访问令牌（每个 AI 一个令牌，DPAPI 加密保存）</div>
-            <div class="remote-mcp-token-add">
-              <input id="remoteMcpNewTokenName" type="text" maxlength="40" placeholder="输入 AI 名称（如 Muse-噜噜、Claude、ChatGPT）">
-              <button id="remoteMcpCreateTokenBtn" class="btn primary" type="button">新增令牌</button>
+            <p class="modal-hint">跟随系统时会随 Windows 的浅色 / 深色设置自动切换。</p>
+          </section>
+          <section class="settings-section">
+            <h3 class="settings-title">界面风格</h3>
+            <div class="theme-picker" role="radiogroup" aria-label="界面风格">
+              <button class="style-card" type="button" data-style-choice="glass" role="radio" aria-checked="true">
+                <i data-lucide="sparkles"></i>
+                <span>液态玻璃（苹果风）</span>
+              </button>
+              <button class="style-card" type="button" data-style-choice="classic" role="radio" aria-checked="false">
+                <i data-lucide="layout"></i>
+                <span>经典极简</span>
+              </button>
             </div>
-            <div id="remoteMcpTokenList" class="remote-mcp-token-list">
-              <div class="modal-hint">尚未生成令牌（远程请求将被全部拒绝）</div>
-            </div>
-          </div>
+            <p class="modal-hint">液态玻璃采用半透明磨砂、顶部高光与 iOS 分段控件风格。</p>
+          </section>
+        </div>
 
-          <div class="remote-mcp-subblock">
-            <div class="remote-mcp-subtitle">远程工具权限分级</div>
-            <label class="remote-mcp-toggle">
-              <input id="remoteMcpAllowActions" type="checkbox">
-              <span>允许页面交互动作（<code>act_page</code>：点击/填表/按键）</span>
-            </label>
-            <label class="remote-mcp-toggle">
-              <input id="remoteMcpHeadlessLaunch" type="checkbox">
-              <span>远程启动时后台无头运行（不弹出浏览器窗口，不打扰日常工作）</span>
-            </label>
-            <p class="modal-hint">默认仅开放只读与会话基础类工具；后台无头模式仅对远程 MCP 新启动的档案生效，若档案已在桌面打开需重启该档案后生效。</p>
-          </div>
-
-          <div class="remote-mcp-subblock">
+        <div class="settings-pane" data-settings-pane="remote-mcp">
+          <section class="settings-section remote-mcp-section" id="remoteMcpSection">
             <div class="remote-mcp-head">
-              <span class="remote-mcp-subtitle">最近调用日志</span>
+              <h3 class="settings-title">远程 MCP（Streamable HTTP）</h3>
+              <span id="remoteMcpBadge" class="remote-mcp-badge">未开启</span>
+            </div>
+            <div class="remote-mcp-warning" role="alert">
+              开启后，持有令牌的人可远程操控你的浏览器档案。默认仅监听 127.0.0.1，请通过你自己的隧道（Cloudflare Tunnel / Tailscale / ZeroTier）安全暴露。
+            </div>
+
+            <div class="setting-card">
+              <div class="setting-card-title">服务与隧道白名单</div>
+              <div class="setting-row">
+                <div class="setting-row-text">
+                  <span class="setting-row-label">开启远程 MCP 入口</span>
+                  <span class="setting-row-desc">独立固定端口仅暴露 <code>/mcp</code>，物理隔离本地管理接口</span>
+                </div>
+                <label class="toggle">
+                  <input id="remoteMcpEnabled" type="checkbox">
+                </label>
+              </div>
+              <div class="remote-mcp-row">
+                <label class="remote-mcp-field">
+                  <span>监听端口</span>
+                  <input id="remoteMcpPort" type="number" min="1024" max="65535" value="18923">
+                </label>
+                <div class="remote-mcp-field remote-mcp-endpoint-box">
+                  <span>当前监听地址</span>
+                  <code id="remoteMcpEndpoint">未监听</code>
+                </div>
+              </div>
+              <label class="remote-mcp-toggle">
+                <input id="remoteMcpBindAll" type="checkbox">
+                <span>允许绑定 0.0.0.0（高风险：暴露至局域网/公网网卡，需二次确认）</span>
+              </label>
+              <label class="remote-mcp-field">
+                <span>允许的隧道域名（Host 头白名单，每行一个，默认放行本机）</span>
+                <textarea id="remoteMcpAllowedHosts" rows="2" placeholder="例如：mcp.example.com"></textarea>
+              </label>
               <div class="remote-mcp-actions">
-                <select id="remoteMcpLogFilter" class="remote-mcp-log-filter" aria-label="按来源 AI 筛选">
-                  <option value="">全部 AI</option>
-                </select>
-                <button id="remoteMcpRefreshLogsBtn" class="btn" type="button">刷新</button>
-                <button id="remoteMcpOpenLogsBtn" class="btn" type="button">打开日志目录</button>
+                <button id="remoteMcpSaveBtn" class="btn primary" type="button">保存远程 MCP 设置</button>
               </div>
             </div>
-            <div id="remoteMcpLogList" class="remote-mcp-logs">
-              <div class="modal-hint">暂无远程调用记录</div>
+
+            <div class="setting-card">
+              <div class="setting-card-title">独立访问令牌（每个 AI 一个令牌，DPAPI 加密保存）</div>
+              <div class="remote-mcp-token-add">
+                <input id="remoteMcpNewTokenName" type="text" maxlength="40" placeholder="输入 AI 名称（如 Muse-噜噜、Claude、ChatGPT）">
+                <button id="remoteMcpCreateTokenBtn" class="btn primary" type="button">新增令牌</button>
+              </div>
+              <div id="remoteMcpTokenList" class="remote-mcp-token-list">
+                <div class="modal-hint">尚未生成令牌（远程请求将被全部拒绝）</div>
+              </div>
             </div>
-          </div>
-        </section>
+
+            <div class="setting-card">
+              <div class="setting-card-title">远程工具权限与运行模式</div>
+              <div class="setting-row">
+                <div class="setting-row-text">
+                  <span class="setting-row-label">允许页面交互动作（<code>act_page</code>）</span>
+                  <span class="setting-row-desc">允许远程 AI 执行点击、填表与按键（默认仅开放只读与会话基础类工具）</span>
+                </div>
+                <label class="toggle">
+                  <input id="remoteMcpAllowActions" type="checkbox">
+                </label>
+              </div>
+              <div class="setting-row">
+                <div class="setting-row-text">
+                  <span class="setting-row-label">远程启动时后台无头运行</span>
+                  <span class="setting-row-desc">不弹出浏览器窗口、不打扰日常工作（仅对远程新启动会话生效）</span>
+                </div>
+                <label class="toggle">
+                  <input id="remoteMcpHeadlessLaunch" type="checkbox">
+                </label>
+              </div>
+            </div>
+
+            <div class="setting-card">
+              <div class="remote-mcp-head">
+                <span class="setting-card-title">最近调用日志</span>
+                <div class="remote-mcp-actions">
+                  <select id="remoteMcpLogFilter" class="remote-mcp-log-filter" aria-label="按来源 AI 筛选">
+                    <option value="">全部 AI</option>
+                  </select>
+                  <button id="remoteMcpRefreshLogsBtn" class="btn" type="button">刷新</button>
+                  <button id="remoteMcpOpenLogsBtn" class="btn" type="button">打开日志目录</button>
+                </div>
+              </div>
+              <div id="remoteMcpLogList" class="remote-mcp-logs">
+                <div class="modal-hint">暂无远程调用记录</div>
+              </div>
+            </div>
+          </section>
+        </div>
       </div>
     </div>
   </div>

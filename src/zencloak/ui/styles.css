@@ -1497,6 +1497,202 @@ textarea {
   color: var(--accent, #0f766e);
 }
 
+/* ===== v0.10.0 UI Layout Polish: Aligned Setting Cards, Grids & Tabbed Settings ===== */
+.toggle-field {
+  flex-direction: row !important;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.field-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  width: 100%;
+}
+
+.field-row-3 {
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.manual-proxy-row1 {
+  display: grid;
+  grid-template-columns: 130px 1fr 110px;
+  gap: 12px;
+  width: 100%;
+}
+
+.setting-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.56);
+}
+
+[data-theme="dark"] .setting-card {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.setting-card[hidden] {
+  display: none !important;
+}
+
+.setting-card-title {
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--ink-muted);
+  text-transform: none;
+  margin-bottom: 2px;
+}
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 0;
+  border-bottom: 1px solid rgba(127, 127, 127, 0.1);
+}
+
+.setting-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.setting-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.setting-row-label {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--ink);
+  line-height: 1.35;
+}
+
+.setting-row-desc {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  line-height: 1.45;
+}
+
+.setting-row-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.compact-select {
+  height: 30px !important;
+  padding: 0 26px 0 10px !important;
+  font-size: 12px !important;
+  min-width: 104px;
+}
+
+/* Tabbed Settings Modal */
+.modal-settings {
+  width: min(680px, calc(100vw - 36px)) !important;
+  max-width: 680px !important;
+  max-height: min(86vh, 760px);
+}
+
+.settings-head-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.settings-tabs {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--surface-muted, rgba(127, 127, 127, 0.12));
+  gap: 2px;
+}
+
+.settings-tab {
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  padding: 5px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.settings-tab.active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12);
+}
+
+.settings-pane {
+  display: none;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.settings-pane.active {
+  display: flex;
+}
+
+.remote-mcp-section {
+  border-top: none;
+  padding-top: 0;
+}
+
+.remote-mcp-endpoint-box code {
+  min-height: 33px;
+  display: flex;
+  align-items: center;
+}
+
+/* Compact Sidebar Profile Cards & Footer */
+.profile-item {
+  padding: 7px 9px;
+}
+
+.ptags {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 3px;
+}
+
+.ptag {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  line-height: 1.4;
+}
+
+.sidebar-foot .foot-btn {
+  padding: 5px 6px;
+  font-size: 11.5px;
+  min-height: 30px;
+}
+
+/* Compact Workspace Tag Filter Bar */
+.ws-filter-pills {
+  max-height: 60px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
 .remote-mcp-logs {
   max-height: 150px;
   overflow-y: auto;
