@@ -28,6 +28,7 @@ from .extensions import (
 from .health import PROBE_JS
 from .launchers import launch_extra_kernel
 from .models import normalize_start_url
+from .page_ops import execute_page_op, execute_probe, run_page_steps
 from .proxy_runtime import allocate_ports
 from .voices import build_voices_init_script
 from .window import compute_tile_bounds, get_work_area, maximize_profile_window
@@ -923,128 +924,10 @@ class SessionManager:
     def _execute_probe(
         self, context: Any, session: dict[str, Any] | None = None
     ) -> Any:
-        if session is not None:
-            session["_suppress_new_page_hook"] = True
-        try:
-            page = context.new_page()
-        except Exception as exc:  # noqa: BLE001 - surfaced to run_probe caller
-            if session is not None:
-                session["_suppress_new_page_hook"] = False
-            return exc
-        try:
-            last_exc: Exception | None = None
-            for attempt in range(3):
-                try:
-                    url = getattr(page, "url", "") or ""
-                    if url and url != "about:blank" and hasattr(page, "goto"):
-                        page.goto("about:blank", wait_until="domcontentloaded")
-                    return page.evaluate(PROBE_JS)
-                except Exception as exc:  # noqa: BLE001 - retry transient nav races
-                    last_exc = exc
-                    msg = str(exc).lower()
-                    is_nav_race = (
-                        "execution context was destroyed" in msg
-                        or "most likely because of a navigation" in msg
-                    )
-                    if not is_nav_race or attempt == 2:
-                        return exc
-                    time.sleep(1.0)
-                    if hasattr(page, "goto"):
-                        try:
-                            page.goto("about:blank", wait_until="domcontentloaded")
-                        except Exception:  # noqa: BLE001
-                            pass
-            return last_exc
-        finally:
-            if session is not None:
-                session["_suppress_new_page_hook"] = False
-            try:
-                page.close()
-            except Exception:  # noqa: BLE001 - page may already be gone
-                pass
+        return execute_probe(context, session, sleep_fn=time.sleep)
 
     def _execute_page_op(self, context: Any, item: dict[str, Any]) -> Any:
-        op = item["op"]
-        try:
-            pages = list(context.pages)
-            if op == "list":
-                return [
-                    {"index": position, "url": page.url, "title": page.title()}
-                    for position, page in enumerate(pages)
-                ]
-            index = item["index"]
-            if index is None or index < 0 or index >= len(pages):
-                raise SessionError(f"页面不存在（共 {len(pages)} 个，索引 {index}）")
-            page = pages[index]
-            if op == "read":
-                text = page.inner_text("body", timeout=10000)
-                limit = item["max_chars"] or 12000
-                return {
-                    "url": page.url,
-                    "title": page.title(),
-                    "text": text[:limit],
-                }
-            if op == "snapshot":
-                snap = page.locator("body").aria_snapshot()
-                limit = item["max_chars"] or 12000
-                return {
-                    "url": page.url,
-                    "title": page.title(),
-                    "snapshot": snap[:limit],
-                }
-            if op == "act":
-                return self._run_page_steps(
-                    page,
-                    item.get("steps") or [],
-                    return_snapshot=bool(item.get("return_snapshot", True)),
-                    max_chars=item["max_chars"] or 12000,
-                )
-            if op == "locate":
-                page.bring_to_front()
-                return {"ok": True}
-            if op == "reload":
-                page.reload(wait_until="domcontentloaded", timeout=30000)
-                return {"ok": True, "url": page.url}
-            if op == "navigate":
-                target_url = str(item.get("url") or "").strip()
-                parsed = urlsplit(target_url)
-                if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
-                    raise SessionError("仅支持 http/https URL")
-                page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
-                return {"ok": True, "url": page.url}
-            if op == "clear_viewport":
-                if hasattr(context, "new_cdp_session"):
-                    cdp = context.new_cdp_session(page)
-                    try:
-                        cdp.send("Emulation.clearDeviceMetricsOverride")
-                        return {"ok": True}
-                    finally:
-                        cdp.detach()
-                return {"ok": False}
-            if op == "set_bounds":
-                bounds = item.get("bounds") or {}
-                if not hasattr(context, "new_cdp_session"):
-                    return {"ok": False}
-                cdp = context.new_cdp_session(page)
-                try:
-                    info = cdp.send("Browser.getWindowForTarget")
-                    window_id = info.get("windowId") if isinstance(info, dict) else None
-                    if window_id is not None:
-                        cdp.send(
-                            "Browser.setWindowBounds",
-                            {"windowId": window_id, "bounds": bounds},
-                        )
-                        return {"ok": True}
-                finally:
-                    cdp.detach()
-                return {"ok": False}
-            # op == "screenshot"
-            if not item["path"]:
-                raise SessionError("缺少截图保存路径")
-            page.screenshot(path=item["path"], full_page=False)
-            return {"path": item["path"]}
-        except Exception as exc:  # noqa: BLE001 - surfaced to run_page_op caller
-            return exc
+        return execute_page_op(context, item, error_cls=SessionError)
 
     @staticmethod
     def _run_page_steps(
@@ -1053,64 +936,13 @@ class SessionManager:
         return_snapshot: bool = True,
         max_chars: int = 12000,
     ) -> dict[str, Any]:
-        """Execute a sequence of page actions in a single round-trip."""
-        if not steps:
-            raise SessionError("steps 不能为空")
-        snapshot_text: str | None = None
-        for step in steps:
-            if not isinstance(step, dict):
-                raise SessionError("每个步骤必须是对象")
-            action = str(step.get("action") or "").strip().lower()
-            if action == "goto":
-                url = str(step.get("url") or "").strip()
-                parsed = urlsplit(url)
-                if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
-                    raise SessionError("仅支持 http/https URL")
-                page.goto(url, wait_until="domcontentloaded", timeout=15000)
-            elif action == "click":
-                selector = str(step.get("selector") or "").strip()
-                if not selector:
-                    raise SessionError("click 缺少 selector")
-                page.locator(selector).first.click(timeout=10000)
-            elif action == "fill":
-                selector = str(step.get("selector") or "").strip()
-                if not selector:
-                    raise SessionError("fill 缺少 selector")
-                value = "" if step.get("value") is None else str(step.get("value"))
-                page.locator(selector).first.fill(value, timeout=10000)
-            elif action == "press":
-                key = str(step.get("key") or "").strip()
-                if not key:
-                    raise SessionError("press 缺少 key")
-                selector = str(step.get("selector") or "").strip()
-                if selector:
-                    page.locator(selector).first.press(key, timeout=10000)
-                else:
-                    page.keyboard.press(key)
-            elif action == "wait":
-                selector = str(step.get("selector") or "").strip()
-                ms = int(step.get("ms") or 0)
-                if selector:
-                    timeout_ms = min(ms if ms > 0 else 10000, 30000)
-                    page.locator(selector).first.wait_for(
-                        state="visible", timeout=timeout_ms
-                    )
-                else:
-                    page.wait_for_timeout(min(max(ms, 100), 10000))
-            elif action == "snapshot":
-                snapshot_text = page.locator("body").aria_snapshot()[:max_chars]
-            else:
-                raise SessionError(f"未知页面动作: {action}")
-        if return_snapshot and snapshot_text is None:
-            snapshot_text = page.locator("body").aria_snapshot()[:max_chars]
-        result: dict[str, Any] = {
-            "url": page.url,
-            "title": page.title(),
-            "completed": len(steps),
-        }
-        if snapshot_text is not None:
-            result["snapshot"] = snapshot_text
-        return result
+        return run_page_steps(
+            page,
+            steps,
+            error_cls=SessionError,
+            return_snapshot=return_snapshot,
+            max_chars=max_chars,
+        )
 
     @staticmethod
     def _maximize_via_cdp(context: Any, page: Any) -> bool:

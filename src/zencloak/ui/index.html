@@ -24,6 +24,7 @@
     })();
   </script>
   <script src="vendor/lucide.min.js" defer></script>
+  <script src="remote-mcp.js" defer></script>
   <script src="app.js" defer></script>
   <script src="file-mode.js" defer></script>
   <script src="url-opener.js" defer></script>
@@ -182,6 +183,9 @@
                 <input id="seed" type="number" min="10000" max="99999" step="1">
                 <button id="seedRandomBtn" class="btn" type="button" title="随机生成新指纹种子">
                   <i data-lucide="dices"></i>
+                </button>
+                <button id="cloneLocalFpBtn" class="btn" type="button" title="克隆本机真实屏幕/CPU/内存/语言参数">
+                  <i data-lucide="cpu"></i>克隆本机
                 </button>
               </div>
             </div>

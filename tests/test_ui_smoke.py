@@ -522,3 +522,69 @@ proxies:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 proc.kill()
+
+
+@pytest.mark.skipif(not Path(CHROME).exists(), reason="Chrome not available")
+def test_settings_tabs_remote_mcp_tokens_and_clone_local_ui():
+    """Verify tabbed settings modal, per-AI token creation, and R6 clone-local button."""
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(ROOT / "src")
+    with tempfile.TemporaryDirectory(prefix="zencloak-rmcp-ui-") as data_dir:
+        proc = subprocess.Popen(
+            [
+                sys.executable, "-u", "-m", "zencloak",
+                "--headless-ui", "--data-dir", data_dir,
+            ],
+            cwd=str(ROOT), env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            creationflags=CREATE_NO_WINDOW,
+        )
+        try:
+            url = api_token = None
+            for _ in range(120):
+                line = proc.stdout.readline()
+                if not line:
+                    break
+                match = re.search(r"http://127\.0\.0\.1:\d+", line)
+                if match and url is None:
+                    url = match.group(0)
+                token_match = re.search(r"API token: (\S+)", line)
+                if token_match and api_token is None:
+                    api_token = token_match.group(1)
+                if url and api_token:
+                    break
+            assert url and api_token, "UI server did not start"
+
+            with sync_playwright() as p:
+                browser = p.chromium.launch(executable_path=CHROME, headless=True)
+                page = browser.new_page(viewport={"width": 1280, "height": 860})
+                errors: list[str] = []
+                page.on("pageerror", lambda exc: errors.append(str(exc)))
+                page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                page.evaluate("localStorage.setItem('zencloak_api_token', %s)" % json.dumps(api_token))
+                page.reload(wait_until="domcontentloaded")
+                page.wait_for_selector("#settingsBtn", timeout=10000)
+
+                # 1. Fingerprint tab: R6 clone-local button works without error
+                page.locator('.tab[data-tab="fingerprint"]').click()
+                page.locator("#cloneLocalFpBtn").click()
+                page.wait_for_timeout(300)
+
+                # 2. Settings modal: switch to Remote MCP tab & create a per-AI token
+                page.locator("#settingsBtn").click()
+                page.wait_for_selector("#settingsModal:not([hidden])", timeout=5000)
+                page.locator('.settings-tab[data-settings-tab="remote-mcp"]').click()
+                page.wait_for_selector("#remoteMcpNewTokenName", state="visible", timeout=5000)
+                page.locator("#remoteMcpNewTokenName").fill("UI测试Agent")
+                page.locator("#remoteMcpCreateTokenBtn").click()
+                page.wait_for_selector(".remote-mcp-token-name", timeout=5000)
+                assert "UI测试Agent" in page.locator(".remote-mcp-token-name").first.inner_text()
+
+                assert errors == [], f"JS errors: {errors}"
+                browser.close()
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
