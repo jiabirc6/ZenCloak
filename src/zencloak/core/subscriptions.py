@@ -58,10 +58,19 @@ def _sub_dir(data_root: str | Path, sub_id: str) -> Path:
     return resolve_within(Path(data_root) / "subscriptions", require_id(sub_id, "订阅 ID"))
 
 
+_MAX_SUBSCRIPTION_BYTES = 10 * 1024 * 1024
+
+
 def _fetch_url(url: str, timeout: float = 30.0) -> str:
-    request = urllib.request.Request(url, headers={"User-Agent": "clash.meta"})
+    from .proxy_uri import validate_public_http_url
+
+    safe_url = validate_public_http_url(url, label="订阅链接", resolve_dns=True)
+    request = urllib.request.Request(safe_url, headers={"User-Agent": "clash.meta"})
     with urllib.request.urlopen(request, timeout=timeout) as response:
-        return response.read().decode("utf-8", "replace")
+        raw = response.read(_MAX_SUBSCRIPTION_BYTES + 1)
+        if len(raw) > _MAX_SUBSCRIPTION_BYTES:
+            raise ValueError("订阅内容超过 10MB 大小限制")
+        return raw.decode("utf-8", "replace")
 
 
 def _parse_provider_proxies(text: str) -> list[dict]:

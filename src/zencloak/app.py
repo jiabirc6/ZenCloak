@@ -398,6 +398,11 @@ def main(argv: list[str] | None = None) -> None:
                     u32 = ctypes.WinDLL("user32", use_last_error=True)
                     u32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
                     u32.FindWindowW.restype = wintypes.HWND
+                    u32.GetWindowThreadProcessId.argtypes = [
+                        wintypes.HWND,
+                        ctypes.POINTER(wintypes.DWORD),
+                    ]
+                    u32.GetWindowThreadProcessId.restype = wintypes.DWORD
                     dwm = ctypes.WinDLL("dwmapi", use_last_error=True)
                     dwm.DwmSetWindowAttribute.argtypes = [
                         wintypes.HWND,
@@ -408,12 +413,15 @@ def main(argv: list[str] | None = None) -> None:
                     dwm.DwmSetWindowAttribute.restype = ctypes.c_long
                     hwnd = u32.FindWindowW(None, "ZenCloak")
                     if hwnd:
-                        workspace_manager.set_host_hwnd(int(hwnd))
-                        # COLORREF is 0x00BBGGRR; #eaf4f6 -> 0x00f6f4ea
-                        color = ctypes.c_int(0x00F6F4EA)
-                        dwm.DwmSetWindowAttribute(
-                            hwnd, 35, ctypes.byref(color), ctypes.sizeof(color)
-                        )
+                        pid = wintypes.DWORD(0)
+                        u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                        if pid.value == os.getpid():
+                            workspace_manager.set_host_hwnd(int(hwnd))
+                            # COLORREF is 0x00BBGGRR; #eaf4f6 -> 0x00f6f4ea
+                            color = ctypes.c_int(0x00F6F4EA)
+                            dwm.DwmSetWindowAttribute(
+                                hwnd, 35, ctypes.byref(color), ctypes.sizeof(color)
+                            )
                 except Exception:
                     pass
 

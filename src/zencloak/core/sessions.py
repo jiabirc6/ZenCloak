@@ -143,11 +143,11 @@ class SessionManager:
                 "headless": bool(headless),
                 "_suppress_new_page_hook": False,
             }
+            thread = threading.Thread(
+                target=self._run_session, args=(profile, session), daemon=True
+            )
+            session["thread"] = thread
             self._sessions[profile_id] = session
-        thread = threading.Thread(
-            target=self._run_session, args=(profile, session), daemon=True
-        )
-        session["thread"] = thread
         thread.start()
         return {
             "profile_id": profile_id,
@@ -183,28 +183,6 @@ class SessionManager:
             }
         return result
 
-    @staticmethod
-    def _maximize_via_cdp(context: Any, page: Any) -> bool:
-        """Instant window maximization via CDP without spawning PowerShell."""
-        if not hasattr(context, "new_cdp_session"):
-            return False
-        try:
-            cdp = context.new_cdp_session(page)
-            try:
-                info = cdp.send("Browser.getWindowForTarget")
-                window_id = info.get("windowId") if isinstance(info, dict) else None
-                if window_id is not None:
-                    cdp.send(
-                        "Browser.setWindowBounds",
-                        {"windowId": window_id, "bounds": {"windowState": "maximized"}},
-                    )
-                    return True
-            finally:
-                cdp.detach()
-        except Exception:  # noqa: BLE001 - fall back to PowerShell fixup
-            pass
-        return False
-
     def run_probe(self, profile_id: str, timeout: float = 30.0) -> dict:
         """Run the fingerprint probe inside the profile's browser.
 
@@ -223,28 +201,6 @@ class SessionManager:
         if isinstance(result, Exception):
             raise SessionError(f"指纹探测失败: {result}")
         return result
-
-    @staticmethod
-    def _maximize_via_cdp(context: Any, page: Any) -> bool:
-        """Instant window maximization via CDP without spawning PowerShell."""
-        if not hasattr(context, "new_cdp_session"):
-            return False
-        try:
-            cdp = context.new_cdp_session(page)
-            try:
-                info = cdp.send("Browser.getWindowForTarget")
-                window_id = info.get("windowId") if isinstance(info, dict) else None
-                if window_id is not None:
-                    cdp.send(
-                        "Browser.setWindowBounds",
-                        {"windowId": window_id, "bounds": {"windowState": "maximized"}},
-                    )
-                    return True
-            finally:
-                cdp.detach()
-        except Exception:  # noqa: BLE001 - fall back to PowerShell fixup
-            pass
-        return False
 
     def run_page_op(
         self,
@@ -301,28 +257,6 @@ class SessionManager:
         if isinstance(result, Exception):
             raise SessionError(f"页面操作失败: {result}")
         return result
-
-    @staticmethod
-    def _maximize_via_cdp(context: Any, page: Any) -> bool:
-        """Instant window maximization via CDP without spawning PowerShell."""
-        if not hasattr(context, "new_cdp_session"):
-            return False
-        try:
-            cdp = context.new_cdp_session(page)
-            try:
-                info = cdp.send("Browser.getWindowForTarget")
-                window_id = info.get("windowId") if isinstance(info, dict) else None
-                if window_id is not None:
-                    cdp.send(
-                        "Browser.setWindowBounds",
-                        {"windowId": window_id, "bounds": {"windowState": "maximized"}},
-                    )
-                    return True
-            finally:
-                cdp.detach()
-        except Exception:  # noqa: BLE001 - fall back to PowerShell fixup
-            pass
-        return False
 
     def _run_session(self, profile: dict, session: dict[str, Any]) -> None:
         try:
@@ -400,8 +334,16 @@ class SessionManager:
             with self._lock:
                 session["context"] = context
                 session["closer"] = closer
-                session["status"] = "running"
-                session["error"] = None
+                stopping_already = session["stop_event"].is_set()
+                if not stopping_already:
+                    session["status"] = "running"
+                    session["error"] = None
+            if stopping_already:
+                self._close_safely(context, closer)
+                with self._lock:
+                    session["status"] = "stopped"
+                    session["stopped_at"] = _now_iso()
+                return
             if app_url:
                 self._prepare_app_page(context, app_url)
             else:
@@ -444,21 +386,34 @@ class SessionManager:
 
                 context.on("page", _on_new_page)
             cdp = None
-            while not session["stop_event"].is_set():
-                if not context.browser.is_connected():
-                    break
-                if cdp is None:
-                    try:
-                        cdp = context.browser.new_browser_cdp_session()
-                    except Exception:  # noqa: BLE001 - retry next tick
-                        cdp = None
+            is_chromium = kernel in {"cloak", "chrome", "chromium"}
+            try:
+                while not session["stop_event"].is_set():
+                    browser = getattr(context, "browser", None)
+                    if browser is not None and not browser.is_connected():
+                        break
+                    if is_chromium and browser is not None and cdp is None:
+                        try:
+                            cdp = browser.new_browser_cdp_session()
+                        except Exception:  # noqa: BLE001 - retry next tick
+                            cdp = None
+                    if cdp is not None:
+                        try:
+                            self._sweep_new_tabs(cdp)
+                        except Exception:  # noqa: BLE001 - session died, recreate
+                            try:
+                                cdp.detach()
+                            except Exception:  # noqa: BLE001
+                                pass
+                            cdp = None
+                    self._open_urls_from_queue(context, session)
+                    time.sleep(0.3)
+            finally:
                 if cdp is not None:
                     try:
-                        self._sweep_new_tabs(cdp)
-                    except Exception:  # noqa: BLE001 - session died, recreate
-                        cdp = None
-                self._open_urls_from_queue(context, session)
-                time.sleep(0.3)
+                        cdp.detach()
+                    except Exception:  # noqa: BLE001
+                        pass
             self._close_safely(context, session.get("closer"))
             with self._lock:
                 session["status"] = "stopped"
@@ -468,6 +423,10 @@ class SessionManager:
                 session["status"] = "error"
                 session["error"] = f"{type(exc).__name__}: {exc}"
         finally:
+            self._drain_pending_queue(session)
+            with self._lock:
+                session["context"] = None
+                session["closer"] = None
             self._stop_proxy(profile["id"])
             if session.get("clear_cache") and profile.get("kernel", "cloak") in {
                 "cloak",
@@ -562,6 +521,23 @@ class SessionManager:
             clear_profile_caches(self.profile_dir(profile_id))
         return self.status(profile_id)
 
+    @staticmethod
+    def _drain_pending_queue(session: dict[str, Any]) -> None:
+        """Wake any callers blocked on queued probe/page_op/open_url items."""
+        err = SessionError("会话已停止")
+        while True:
+            try:
+                item = session["urls"].get_nowait()
+            except Empty:
+                return
+            if item.get("kind") in {"probe", "page_op"}:
+                item["result"] = err
+            else:
+                item["opened"] = False
+            ev = item.get("event")
+            if ev is not None:
+                ev.set()
+
     def stop_all(self, wait: bool = True) -> None:
         with self._lock:
             profile_ids = list(self._sessions)
@@ -574,8 +550,12 @@ class SessionManager:
                     for s in self._sessions.values()
                     if s.get("thread") is not None
                 ]
+            deadline = time.monotonic() + 5.0
             for thread in threads:
-                thread.join(timeout=5)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                thread.join(timeout=remaining)
 
     def status(self, profile_id: str | None = None) -> dict | list[dict]:
         with self._lock:

@@ -86,10 +86,24 @@ def _terminate_mihomo_pid(pid: int) -> bool:
     import ctypes
     from ctypes import wintypes
 
-    kernel32 = ctypes.windll.kernel32
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.LPWSTR,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel32.TerminateProcess.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
     query_limited = 0x1000
     terminate = 0x0001
-    handle = kernel32.OpenProcess(query_limited | terminate, False, pid)
+    handle = kernel32.OpenProcess(query_limited | terminate, False, int(pid))
     if not handle:
         return False
     try:
@@ -247,13 +261,15 @@ class ProxyManager:
         node_name: str | None = None,
         cn_direct: bool = True,
     ) -> ProxyHandle:
+        # Resolve/download binary outside the manager lock so slow network
+        # downloads never block status()/stop_all() for other profiles.
+        binary = self.binary or ensure_binary()
         # RLock (not Lock): the failure path calls self.stop() while held.
         with self._lock:
             existing = self._handles.get(profile_id)
             if existing is not None:
                 return existing
 
-            binary = self.binary or ensure_binary()
             ports = allocate_ports(3)
             secret = secrets.token_urlsafe(16)
             # The speed-test core is global and temporary, so it does not get a
@@ -261,7 +277,11 @@ class ProxyManager:
             work_dir = (
                 self._speedtest_dir()
                 if profile_id == self.SPEEDTEST_ID
-                else self._runtime_dir(profile_id)
+                else (
+                    self._speedtest_dir() / profile_id
+                    if profile_id.startswith(self.SPEEDTEST_ID)
+                    else self._runtime_dir(profile_id)
+                )
             )
             work_dir.mkdir(parents=True, exist_ok=True)
             config = generate_runtime_config(
@@ -510,7 +530,8 @@ class ProxyManager:
         """
         if not nodes:
             return []
-        handle = self.start(self.SPEEDTEST_ID, nodes)
+        run_id = f"{self.SPEEDTEST_ID}_{secrets.token_hex(4)}"
+        handle = self.start(run_id, nodes)
         try:
             def probe(node: dict[str, Any]) -> dict[str, Any]:
                 name = str(node.get("name"))
@@ -527,7 +548,8 @@ class ProxyManager:
             with ThreadPoolExecutor(max_workers=min(workers, max(1, len(nodes)))) as pool:
                 return list(pool.map(probe, nodes))
         finally:
-            self.stop(self.SPEEDTEST_ID)
+            self.stop(run_id)
+            shutil.rmtree(self._speedtest_dir() / run_id, ignore_errors=True)
 
     @staticmethod
     def _parse_traffic_line(line: str) -> dict[str, str] | None:

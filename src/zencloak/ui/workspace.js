@@ -1508,6 +1508,8 @@
       if (!ws.active) return;
       const kind = ev.detail && ev.detail.kind;
       if (kind === "sessions") {
+        // Never destroy interactive dropdowns while the user has a <select> open
+        if (ws.overlayLocks.size > 0) return;
         if (ws.activeSubtab === "single") {
           renderAccountList();
           renderSingleStage();

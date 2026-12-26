@@ -18,7 +18,7 @@ from typing import Any
 
 import pyzipper
 
-from .identifiers import is_valid_id
+from .identifiers import is_valid_id, resolve_within
 
 BACKUP_VERSION = 1
 MANIFEST_NAME = "backup-manifest.json"
@@ -50,8 +50,10 @@ def _is_excluded(relative: PurePosixPath) -> bool:
 
 def _safe_member(name: str) -> tuple[str, str] | None:
     """Validate a zip member; return ("profile"|"data", profile_id) or None."""
+    if not name or "\\" in name or ":" in name:
+        return None
     parts = PurePosixPath(name).parts
-    if len(parts) < 2 or ".." in parts or PurePosixPath(name).is_absolute():
+    if len(parts) < 2 or ".." in parts or "." in parts or PurePosixPath(name).is_absolute():
         return None
     if parts[0] == "profiles" and len(parts) == 2:
         stem = parts[1]
@@ -168,8 +170,11 @@ def _plan_restore(
         else:
             data_writes.append((name, pid))
 
+    allowed_pids = set(restored)
     data_writes = [
-        (name, pid) for name, pid in data_writes if pid not in decided_skip
+        (name, pid)
+        for name, pid in data_writes
+        if pid in allowed_pids and pid not in decided_skip
     ]
     return (
         profile_writes,
@@ -238,7 +243,10 @@ def restore_backup(
     data_pids: set[str] = set()
     for name, pid in data_writes:
         relative = PurePosixPath(name).parts[2:]
-        target = data_dir / pid / Path(*relative)
+        try:
+            target = resolve_within(data_dir, pid, *relative)
+        except ValueError as exc:
+            raise BackupError(f"备份包含越界路径：{name}") from exc
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(payloads[name])
         data_pids.add(pid)

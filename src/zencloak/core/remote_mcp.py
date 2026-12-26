@@ -228,6 +228,10 @@ class DualRateLimiter:
                 pair_bucket.popleft()
             while token_bucket and token_bucket[0] <= cutoff:
                 token_bucket.popleft()
+            if len(self._by_token_ip) > 512:
+                stale = [k for k, q in self._by_token_ip.items() if not q or q[-1] <= cutoff]
+                for k in stale:
+                    self._by_token_ip.pop(k, None)
             if len(pair_bucket) >= self.max_requests:
                 retry = max(1, int(self.window_seconds - (now - pair_bucket[0])) + 1)
                 return (False, retry)
@@ -597,6 +601,26 @@ class RemoteMcpStore:
         return self.get_settings()
 
 
+def _redact_profile_for_remote(profile: dict[str, Any]) -> dict[str, Any]:
+    """Remove plaintext credentials before exposing profile data to remote AI."""
+    redacted = dict(profile)
+    proxy = redacted.get("proxy")
+    if isinstance(proxy, dict):
+        sanitized = {k: v for k, v in proxy.items() if k != "password"}
+        sanitized["has_password"] = bool(proxy.get("password"))
+        redacted["proxy"] = sanitized
+    if redacted.get("proxy_rotation_url"):
+        redacted["proxy_rotation_url"] = None
+        redacted["has_proxy_rotation_url"] = True
+    return redacted
+
+
+def _validate_remote_target_url(url: str) -> str:
+    from zencloak.core.proxy_uri import validate_public_http_url
+
+    return validate_public_http_url(url, label="远程打开网址", resolve_dns=True)
+
+
 def _json_text(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, indent=1)
 
@@ -793,10 +817,15 @@ class RemoteMcpRuntime:
 
         @server.tool()
         async def list_profiles() -> str:
-            """列出全部指纹档案（含 id、名称、代理、时区等字段）。"""
-            return _json_text(
-                await _call_tool("list_profiles", None, self._handlers["list_profiles"])
+            """列出全部指纹档案（含 id、名称、代理、时区等字段，已脱敏代理密码）。"""
+            profiles = await _call_tool(
+                "list_profiles", None, self._handlers["list_profiles"]
             )
+            safe = [
+                _redact_profile_for_remote(p) if isinstance(p, dict) else p
+                for p in (profiles or [])
+            ]
+            return _json_text(safe)
 
         @server.tool()
         async def list_sessions() -> str:
@@ -833,14 +862,15 @@ class RemoteMcpRuntime:
 
         @server.tool()
         async def open_url(profile_id: str, url: str, background: bool = True) -> str:
-            """在指定档案的浏览器里打开一个 http/https 网址（默认后台打开，返回 page_index）。"""
+            """在指定档案的浏览器里打开一个公网 http/https 网址（默认后台打开，返回 page_index）。"""
+            safe_url = _validate_remote_target_url(url)
             return _json_text(
                 await _call_tool(
                     "open_url",
                     profile_id,
                     self._handlers["open_url"],
                     profile_id,
-                    {"url": url, "background": background},
+                    {"url": safe_url, "background": background},
                 )
             )
 
@@ -910,6 +940,9 @@ class RemoteMcpRuntime:
             return_snapshot: bool = True,
         ) -> str:
             """在指定标签页执行交互步骤（远程默认禁用，需在设置页手动开启）。"""
+            for step in steps or []:
+                if isinstance(step, dict) and step.get("action") == "goto":
+                    _validate_remote_target_url(str(step.get("url") or ""))
             return _json_text(
                 await _call_tool(
                     "act_page",

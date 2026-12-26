@@ -1,3 +1,4 @@
+import hmac
 import json
 import os
 import subprocess
@@ -38,7 +39,7 @@ from zencloak.core.launchers import KERNELS, kernel_availability
 from zencloak.core.mihomo import MihomoError, ProxyManager
 from zencloak.core.models import normalize_start_url
 from zencloak.core.profiles import ProfileStore
-from zencloak.core.proxy_uri import validate_rotation_url
+from zencloak.core.proxy_uri import validate_public_http_url, validate_rotation_url
 from zencloak.core.remote_mcp import RemoteMcpRuntime
 from zencloak.core.sessions import SessionError, SessionManager
 from zencloak.core.shutdown import spawn_hard_exit
@@ -106,7 +107,8 @@ def create_app(
             return await call_next(request)
         if request.url.path == "/api/health":
             return await call_next(request)
-        if request.headers.get("authorization") != f"Bearer {api_token}":
+        auth = request.headers.get("authorization") or ""
+        if not hmac.compare_digest(auth, f"Bearer {api_token}"):
             return JSONResponse(status_code=401, content={"detail": "未授权"})
         return await call_next(request)
 
@@ -149,9 +151,17 @@ def create_app(
     def get_profile(profile_id: str) -> dict:
         return profile_or_404(profile_id)
 
+    def _sanitize_profile_for_export(profile: dict) -> dict:
+        """Strip plaintext proxy password before exporting a profile JSON."""
+        copy = dict(profile)
+        proxy = copy.get("proxy")
+        if isinstance(proxy, dict) and proxy.get("password"):
+            copy["proxy"] = {**proxy, "password": ""}
+        return copy
+
     @app.get("/api/profiles/{profile_id}/export")
     def export_profile(profile_id: str) -> dict:
-        return profile_or_404(profile_id)
+        return _sanitize_profile_for_export(profile_or_404(profile_id))
 
     @app.post("/api/profiles/{profile_id}/export")
     def save_profile(profile_id: str, payload: dict[str, Any]) -> dict:
@@ -161,7 +171,7 @@ def create_app(
         was asked to save, and pywebview cancels those by default, so 导出档案
         had never actually produced a file.
         """
-        profile = profile_or_404(profile_id)
+        profile = _sanitize_profile_for_export(profile_or_404(profile_id))
         name = str(payload.get("name") or "").strip() or profile["name"]
         content = json.dumps(profile, ensure_ascii=False, indent=2)
         try:
@@ -862,7 +872,7 @@ def create_app(
         profile = profile_or_404(profile_id)
         raw_url = profile.get("proxy_rotation_url")
         try:
-            url = validate_rotation_url(raw_url)
+            url = validate_rotation_url(raw_url, resolve_dns=True)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if not url:
@@ -870,7 +880,7 @@ def create_app(
 
         class _SafeRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, req, fp, code, msg, headers, newurl):
-                validate_rotation_url(newurl)
+                validate_rotation_url(newurl, resolve_dns=True)
                 return super().redirect_request(req, fp, code, msg, headers, newurl)
 
         opener = urllib.request.build_opener(_SafeRedirect)
@@ -1451,6 +1461,11 @@ def _engine_info() -> dict:
 
 
 def _fetch_text(url: str) -> str:
+    try:
+        safe_url = validate_public_http_url(url, label="订阅链接", resolve_dns=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    max_bytes = 10 * 1024 * 1024
     proxies: list[str | None] = [None]
     env_proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
     if env_proxy:
@@ -1467,11 +1482,14 @@ def _fetch_text(url: str) -> str:
             )
             opener = urllib.request.build_opener(*handlers)
             request = urllib.request.Request(
-                url,
-                headers={"User-Agent": "Mozilla/5.0 ZenCloak"},
+                safe_url,
+                headers={"User-Agent": "Mozilla/5.0"},
             )
             with opener.open(request, timeout=30) as response:
-                return response.read().decode("utf-8")
+                raw = response.read(max_bytes + 1)
+                if len(raw) > max_bytes:
+                    raise ValueError("订阅内容超过 10MB 大小限制")
+                return raw.decode("utf-8")
         except Exception as exc:
             last_error = exc
     raise HTTPException(

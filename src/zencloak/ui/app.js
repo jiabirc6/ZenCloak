@@ -285,14 +285,17 @@ function renderProfileList() {
     const tags = (profile.tags || [])
       .map((tag) => `<span class="ptag">${escapeHtml(tag)}</span>`)
       .join("");
+    const safeId = escapeHtml(profile.id);
+    const safeColor = escapeHtml(profile.color || "#0f766e");
+    const safeStatus = escapeHtml(status.status || "stopped");
     item.innerHTML = `
-      <input type="checkbox" class="profile-check" data-profile-id="${profile.id}" aria-label="选择档案">
-      <span class="pcolor" style="background:${profile.color}"></span>
-      <span class="pname"><span class="pindex">${numBadge}</span>${escapeHtml(profile.name)}<small class="pmeta">指纹 ${profile.seed}${memText}</small>${
+      <input type="checkbox" class="profile-check" data-profile-id="${safeId}" aria-label="选择档案">
+      <span class="pcolor" style="background:${safeColor}"></span>
+      <span class="pname"><span class="pindex">${numBadge}</span>${escapeHtml(profile.name)}<small class="pmeta">指纹 ${escapeHtml(profile.seed)}${escapeHtml(memText)}</small>${
         tags ? `<span class="ptags">${tags}</span>` : ""
       }</span>
       <span role="button" tabindex="0" class="fav-btn${profile.favorite ? " active" : ""}" title="${profile.favorite ? "取消常用置顶" : "设为常用置顶"}" aria-label="常用置顶">${profile.favorite ? "★" : "☆"}</span>
-      <span class="pstatus ${status.status}"></span>
+      <span class="pstatus ${safeStatus}"></span>
     `;
     const favBtn = item.querySelector(".fav-btn");
     favBtn.addEventListener("click", (event) => {
@@ -410,14 +413,6 @@ function updateProfileStatuses() {
       if (profile) meta.textContent = `指纹 ${profile.seed}${memText}`;
     }
   }
-}
-
-function escapeHtml(value) {
-  return String(value)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
 }
 
 /** Split the tag input into a clean list. Accepts commas or full-width commas. */
@@ -961,26 +956,41 @@ async function testNode() {
   }
 }
 
+let _loadSessionsInFlight = false;
+let _lastSessionsSignature = "";
+
 async function loadSessions() {
+  if (_loadSessionsInFlight || document.hidden) return;
+  _loadSessionsInFlight = true;
   try {
-    state.sessions = await api("/api/sessions");
-  } catch (error) {
-    return;
-  }
-  const hasRunning = state.sessions.some((s) => s.status === "running");
-  if (hasRunning) {
     try {
-      const res = await api("/api/sessions/metrics");
-      state.metrics = res.metrics || {};
+      state.sessions = await api("/api/sessions");
     } catch (error) {
+      return;
+    }
+    const hasRunning = state.sessions.some((s) => s.status === "running");
+    if (hasRunning) {
+      try {
+        const res = await api("/api/sessions/metrics");
+        state.metrics = res.metrics || {};
+      } catch (error) {
+        state.metrics = {};
+      }
+    } else {
       state.metrics = {};
     }
-  } else {
-    state.metrics = {};
+    updateProfileStatuses();
+    renderSessionControls();
+    const sig = JSON.stringify(
+      state.sessions.map((s) => [s.profile_id, s.status, s.error || ""])
+    );
+    if (sig !== _lastSessionsSignature) {
+      _lastSessionsSignature = sig;
+      window.dispatchEvent(new CustomEvent("zencloak:state", { detail: { kind: "sessions" } }));
+    }
+  } finally {
+    _loadSessionsInFlight = false;
   }
-  updateProfileStatuses();
-  renderSessionControls();
-  window.dispatchEvent(new CustomEvent("zencloak:state", { detail: { kind: "sessions" } }));
 }
 
 function renderSessionControls() {
@@ -2264,10 +2274,12 @@ function bindEvents() {
   $("openExportDir").addEventListener("click", openExportDir);
   $("clearExportDir").addEventListener("click", () => {
     $("exportDir").value = "";
+    markFormDirty();
     toast("已恢复为默认导出目录，点击「保存」生效");
   });
   $("clearDownloadDir").addEventListener("click", () => {
     $("downloadDir").value = "";
+    markFormDirty();
     toast("已恢复为默认下载目录，保存后生效");
   });
   $("importExtensionDir").addEventListener("click", () => importExtension("dir"));
@@ -2275,12 +2287,14 @@ function bindEvents() {
 }
 
 async function loadExtensions() {
-  if (!state.selectedId) return;
+  const targetId = state.selectedId;
+  if (!targetId) return;
   const list = $("extensionList");
   if (!list) return;
   list.innerHTML = "";
   try {
-    const result = await api(`/api/profiles/${state.selectedId}/extensions`);
+    const result = await api(`/api/profiles/${encodeURIComponent(targetId)}/extensions`);
+    if (state.selectedId !== targetId) return;
     const extensions = result.extensions || [];
     if (!extensions.length) {
       list.innerHTML = '<p class="hint">还没有导入扩展。</p>';
@@ -2300,6 +2314,7 @@ async function loadExtensions() {
     }
     if (window.lucide) lucide.createIcons();
   } catch (error) {
+    if (state.selectedId !== targetId) return;
     list.innerHTML = "";
     toast(error.message, true);
   }
@@ -2346,14 +2361,16 @@ async function removeExtension(extId, extName) {
 }
 
 async function pickDownloadDir() {
-  if (!state.selectedId) return;
+  const targetId = state.selectedId;
+  if (!targetId) return;
   try {
     const result = await api(
-      `/api/profiles/${state.selectedId}/pick-download-dir`,
+      `/api/profiles/${encodeURIComponent(targetId)}/pick-download-dir`,
       { method: "POST" }
     );
-    if (result.cancelled) return;
+    if (result.cancelled || state.selectedId !== targetId) return;
     $("downloadDir").value = result.path || "";
+    markFormDirty();
     toast("已选择目录，点击「保存」生效");
   } catch (error) {
     toast(error.message, true);
@@ -2382,14 +2399,16 @@ async function openDownloadDir() {
 }
 
 async function pickExportDir() {
-  if (!state.selectedId) return;
+  const targetId = state.selectedId;
+  if (!targetId) return;
   try {
     const result = await api(
-      `/api/profiles/${state.selectedId}/pick-export-dir`,
+      `/api/profiles/${encodeURIComponent(targetId)}/pick-export-dir`,
       { method: "POST" }
     );
-    if (result.cancelled) return;
+    if (result.cancelled || state.selectedId !== targetId) return;
     $("exportDir").value = result.path || "";
+    markFormDirty();
     toast("已选择导出目录，点击「保存」生效");
   } catch (error) {
     toast(error.message, true);

@@ -608,6 +608,60 @@ def _pinned_key_from_crx(crx: bytes, store_id: str) -> str | None:
     return None
 
 
+_CRX_MAX_FILES = 2000
+_CRX_MAX_BYTES = 100 * 1024 * 1024
+
+
+def _safe_extract_crx_zip(zip_bytes: bytes, dest: Path) -> None:
+    """Safely extract a CRX zip payload into ``dest``, blocking Zip Slip & Zip Bombs."""
+    import stat
+
+    from .identifiers import resolve_within
+
+    dest.mkdir(parents=True, exist_ok=True)
+    total_bytes = 0
+    file_count = 0
+    try:
+        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as bundle:
+            infos = bundle.infolist()
+            if len(infos) > _CRX_MAX_FILES:
+                raise ValueError(f".crx 包含过多文件（超过 {_CRX_MAX_FILES} 个）")
+            for info in infos:
+                name = info.filename
+                if not name or "\\" in name or ":" in name or name.startswith("/"):
+                    raise ValueError(f".crx 包含非法路径：{name}")
+                parts = [p for p in name.split("/") if p]
+                if any(p in {".", ".."} for p in parts):
+                    raise ValueError(f".crx 包含越界路径：{name}")
+                mode = (info.external_attr >> 16) & 0xFFFF
+                if stat.S_ISLNK(mode):
+                    raise ValueError(f".crx 不允许包含符号链接：{name}")
+                if info.is_dir():
+                    if parts:
+                        target_dir = resolve_within(dest, *parts)
+                        target_dir.mkdir(parents=True, exist_ok=True)
+                    continue
+                if not parts:
+                    continue
+                file_count += 1
+                if file_count > _CRX_MAX_FILES:
+                    raise ValueError(f".crx 包含过多文件（超过 {_CRX_MAX_FILES} 个）")
+                target = resolve_within(dest, *parts)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with bundle.open(info, "r") as src_f, target.open("wb") as out_f:
+                    while True:
+                        chunk = src_f.read(65536)
+                        if not chunk:
+                            break
+                        total_bytes += len(chunk)
+                        if total_bytes > _CRX_MAX_BYTES:
+                            raise ValueError(".crx 解压体积超过安全上限（100MB）")
+                        out_f.write(chunk)
+    except Exception:
+        shutil.rmtree(dest, ignore_errors=True)
+        raise
+
+
 def import_user_extension(
     data_root: str | Path,
     profile_id: str,
@@ -645,8 +699,7 @@ def import_user_extension(
         dest = ext_root / _safe_dir_name(src.stem)
         if dest.exists():
             raise ValueError(f"扩展 {dest.name} 已存在，请先删除旧版本再导入")
-        with zipfile.ZipFile(io.BytesIO(crx_bytes[zip_start:])) as bundle:
-            bundle.extractall(dest)
+        _safe_extract_crx_zip(crx_bytes[zip_start:], dest)
         if not (dest / "manifest.json").exists():
             shutil.rmtree(dest, ignore_errors=True)
             raise ValueError(".crx 解压后没有 manifest.json，无法导入")

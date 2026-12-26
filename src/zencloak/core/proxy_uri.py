@@ -410,7 +410,67 @@ def parse_proxy_uris(text: str) -> list[dict[str, Any]]:
     return nodes
 
 
-def validate_rotation_url(value: str | None) -> str | None:
+def _is_blocked_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        ip_obj = ip_obj.ipv4_mapped
+    return bool(
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_unspecified
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or (ip_obj.version == 4 and ip_obj in _CGNAT_NET)
+    )
+
+
+def validate_public_http_url(
+    value: str,
+    *,
+    label: str = "链接",
+    resolve_dns: bool = True,
+) -> str:
+    """Validate an http/https URL and block localhost/private/CGNAT targets."""
+    import socket
+
+    trimmed = str(value or "").strip()
+    if not trimmed or len(trimmed) > 2048 or _has_control_chars(trimmed):
+        raise ValueError(f"{label}格式无效")
+    parsed = urlsplit(trimmed)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+        raise ValueError(f"{label}仅支持 http 或 https 协议")
+    host = parsed.hostname.strip().strip("[]").lower().rstrip(".")
+    if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+        raise ValueError(f"{label}禁止指向本机或内网域名")
+    try:
+        ip_obj = ipaddress.ip_address(host)
+    except ValueError:
+        ip_obj = None
+    if ip_obj is not None:
+        if _is_blocked_ip(ip_obj):
+            raise ValueError(f"{label}禁止指向本机或内网 IP")
+        return trimmed
+    if resolve_dns:
+        try:
+            infos = socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM)
+        except OSError:
+            # DNS resolution may fail when egress goes through an upstream proxy;
+            # keep hostname validation intact without breaking proxy-routed fetches.
+            return trimmed
+        for info in infos:
+            sockaddr = info[4]
+            if not sockaddr:
+                continue
+            try:
+                resolved_ip = ipaddress.ip_address(sockaddr[0])
+            except ValueError:
+                continue
+            if _is_blocked_ip(resolved_ip):
+                raise ValueError(f"{label}解析到内网或本机地址，已拒绝访问")
+    return trimmed
+
+
+def validate_rotation_url(value: str | None, *, resolve_dns: bool = False) -> str | None:
     """Validate an optional HTTP/HTTPS proxy IP rotation URL, blocking SSRF targets."""
     if value is None:
         return None
@@ -419,23 +479,4 @@ def validate_rotation_url(value: str | None) -> str | None:
         return None
     if len(trimmed) > 1024 or _has_control_chars(trimmed):
         raise ValueError("换 IP 链接格式无效")
-    parsed = urlsplit(trimmed)
-    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
-        raise ValueError("换 IP 链接仅支持 http 或 https 协议")
-    host = parsed.hostname.strip().strip("[]").lower()
-    if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
-        raise ValueError("换 IP 链接禁止指向本机或内网域名")
-    try:
-        ip_obj = ipaddress.ip_address(host)
-    except ValueError:
-        return trimmed
-    if (
-        ip_obj.is_private
-        or ip_obj.is_loopback
-        or ip_obj.is_link_local
-        or ip_obj.is_unspecified
-        or ip_obj.is_multicast
-        or (ip_obj.version == 4 and ip_obj in _CGNAT_NET)
-    ):
-        raise ValueError("换 IP 链接禁止指向本机或内网 IP")
-    return trimmed
+    return validate_public_http_url(trimmed, label="换 IP 链接", resolve_dns=resolve_dns)

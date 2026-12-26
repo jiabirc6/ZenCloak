@@ -963,25 +963,27 @@ class Win32WindowBackend:
             if cur_clip_owner != host_hwnd:
                 self._set_long(clip_hwnd, _GWLP_HWNDPARENT, host_hwnd)
 
-        first_dock = hwnd not in self._saved
-        if first_dock:
+        with self._state_lock:
+            saved = self._saved.get(hwnd)
+        if saved is None:
             if self._user32.IsZoomed(hwnd) or self._user32.IsIconic(hwnd):
                 self._user32.ShowWindow(hwnd, _SW_RESTORE)
             rect = wintypes.RECT()
             self._user32.GetWindowRect(hwnd, ctypes.byref(rect))
-            self._saved[hwnd] = _SavedWindowStyle(
+            saved = _SavedWindowStyle(
                 style=int(self._get_long(hwnd, _GWL_STYLE)),
                 exstyle=int(self._get_long(hwnd, _GWL_EXSTYLE)),
                 owner=int(self._get_long(hwnd, _GWLP_HWNDPARENT)),
                 rect=(int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)),
             )
+            with self._state_lock:
+                self._saved[hwnd] = saved
 
         already_child = int(self._user32.GetParent(hwnd) or 0) == clip_hwnd
         if not already_child:
             # Hide before switching style + SetParent so Windows Explorer
             # immediately removes the standalone Chromium taskbar button.
             self._user32.ShowWindow(hwnd, _SW_HIDE)
-            saved = self._saved[hwnd]
             child_style = (
                 (saved.style & ~_WS_FRAME_BITS)
                 | _WS_CHILD
@@ -1344,18 +1346,19 @@ class WorkspaceManager:
         }
 
     def _watch_loop(self) -> None:
+        last_scan = 0.0
         while not self._stop_event.is_set():
             interval = 0.15
             try:
                 with self._lock:
                     if not self._hidden and not self._tray_hidden and self._slots:
-                        interval = 0.03
                         host_hwnd = self._resolve_host_hwnd_unlocked()
                         geom = (
                             self._backend.get_host_geometry(host_hwnd)
                             if host_hwnd
                             else None
                         )
+                        geom_changed = geom != self._last_geom
                         missing_any = any(
                             pid not in self._docked_hwnds
                             or not self._backend.is_window(self._docked_hwnds[pid])
@@ -1366,8 +1369,17 @@ class WorkspaceManager:
                             self._dock_settle_until.get(pid, 0.0) > now
                             for pid in self._slots
                         )
-                        if geom != self._last_geom or missing_any or settling:
+                        if geom_changed:
+                            interval = 0.03
                             self._apply_unlocked()
+                        elif (missing_any or settling) and (now - last_scan) >= 0.25:
+                            last_scan = now
+                            interval = 0.12
+                            self._apply_unlocked()
+                        elif missing_any or settling:
+                            interval = 0.12
+                        else:
+                            interval = 0.06
             except Exception:  # noqa: BLE001 - watcher must never die
                 pass
             self._stop_event.wait(interval)

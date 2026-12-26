@@ -57,7 +57,7 @@ def test_test_nodes_queries_controller_delay_and_cleans_up(tmp_path, monkeypatch
     results = manager.test_nodes([{"name": "美国 A"}, {"name": "🇺🇸节点|B"}])
     assert [r["node"] for r in results] == ["美国 A", "🇺🇸节点|B"]
     assert all(r["delay_ms"] == 176 and r["error"] is None for r in results)
-    assert stopped == [ProxyManager.SPEEDTEST_ID]
+    assert len(stopped) == 1 and stopped[0].startswith(ProxyManager.SPEEDTEST_ID)
     # 节点名经过 URL 编码
     assert any("%E7%BE%8E%E5%9B%BD%20A" in p or "美国" not in p for p in paths)
 

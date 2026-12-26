@@ -243,7 +243,13 @@ def launch_chrome(
     except Exception:
         pw.stop()
         raise
-    return context, lambda: (context.close(), pw.stop())
+    def _close_chrome() -> None:
+        try:
+            context.close()
+        finally:
+            pw.stop()
+
+    return context, _close_chrome
 
 
 def launch_camoufox(
