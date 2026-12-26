@@ -56,11 +56,11 @@
   <div class="hero-veil"></div>
   <div class="hero-inner">
     <div class="hero-copy">
-      <a class="hero-badge reveal in" data-i18n="hero-badge" href="https://github.com/jiabirc6/ZenCloak/releases/latest">v0.10.0 · 远程 Streamable HTTP MCP、多 AI 独立令牌与后台无头运行 →</a>
+      <a class="hero-badge reveal in" data-i18n="hero-badge" href="https://github.com/jiabirc6/ZenCloak/releases">v0.10.0 · 远程 MCP 多 AI 令牌、后台无头运行与多屏工作台 →</a>
       <h1 class="reveal in" data-i18n-html="hero-h1">每个身份，<br>都有自己的浏览器。</h1>
-      <p class="hero-sub reveal d1 in" data-i18n="hero-sub">一个档案，一个真实且隔离的浏览器。ZenCloak 为每个身份单独保存指纹、Cookie 和历史记录，内核、代理与隐身细节全部就位。</p>
+      <p class="hero-sub reveal d1 in" data-i18n="hero-sub">一个档案，一个真实且隔离的浏览器。支持 CloakBrowser 与官方 Chrome 双主力内核、2/4 分屏多应用工作台，以及本地与远程 MCP 让 AI Agent 后台静默接管。</p>
       <div class="hero-actions reveal d2 in">
-        <a class="btn btn-primary" data-i18n="btn-download-hero" href="https://github.com/jiabirc6/ZenCloak/releases/latest">下载 v0.10.0</a>
+        <a class="btn btn-primary" data-i18n="btn-download-hero" href="https://github.com/jiabirc6/ZenCloak/releases">下载 v0.10.0</a>
         <a class="btn btn-ghost" data-i18n="btn-how" href="#how">了解工作原理</a>
       </div>
     </div>
@@ -114,34 +114,34 @@
         </div>
         <div class="feat-grid">
           <div class="feat reveal in">
-            <div class="metric" data-i18n="feat-1-m">1 次点击</div>
-            <h3 data-i18n="feat-1-h">一键启动任意档案</h3>
-            <p data-i18n="feat-1-p">指纹种子只需创建一次。ZenCloak 一键启动真实的 stealth 浏览器窗口，身份已经就位。</p>
+            <div class="metric" data-i18n="feat-1-m">2·4 分屏</div>
+            <h3 data-i18n="feat-1-h">多应用工作台与双内核</h3>
+            <p data-i18n="feat-1-p">支持 CloakBrowser 与官方 Google Chrome 双主力内核；内置多应用 2/4 分屏 DWM 无边框工作台，单屏快切与独立弹窗随心切换。</p>
           </div>
           <div class="feat reveal d1 in">
             <div class="metric" data-i18n="feat-2-m">零状态</div>
             <h3 data-i18n="feat-2-h">每次彻底隔离</h3>
-            <p data-i18n="feat-2-p">Cookie、登录态、历史与浏览器扩展均按档案目录独立隔离，支持 Cookie 导入导出与每档案扩展管理，互不泄漏。</p>
+            <p data-i18n="feat-2-p">Cookie、登录态、历史与浏览器扩展均按档案目录独立隔离，支持 Cookie 导入导出、扩展管理与 R6 本机硬件克隆。</p>
           </div>
           <div class="feat reveal in">
             <div class="metric">Mihomo</div>
-            <h3 data-i18n="feat-3-h">内置代理与国内分流</h3>
-            <p data-i18n="feat-3-p">订阅导入 / 刷新、机场节点展开、并发测速、出口 IP 检测与国内网站直连分流（cn_direct），全部内置。</p>
+            <h3 data-i18n="feat-3-h">代理池与 Fail-Closed 防泄漏</h3>
+            <p data-i18n="feat-3-p">支持订阅与多协议单链导入、并发测速、国内分流（cn_direct）、动态换 IP 回调，以及强制禁用 QUIC / 非代理 WebRTC UDP 与 DNS 防泄漏。</p>
           </div>
           <div class="feat reveal d1 in">
             <div class="metric">AES-256</div>
-            <h3 data-i18n="feat-4-h">加密全量备份</h3>
-            <p data-i18n="feat-4-p">档案与登录态打包为口令加密的压缩包，缓存自动排除，运行中的档案安全跳过。</p>
+            <h3 data-i18n="feat-4-h">加密全量备份与 DPAPI</h3>
+            <p data-i18n="feat-4-p">档案与登录态打包为口令加密压缩包，代理密码与远程令牌均经 Windows DPAPI 加密落盘，导出与审计日志自动脱敏。</p>
           </div>
           <div class="feat reveal in">
-            <div class="metric">TTS</div>
-            <h3 data-i18n="feat-5-h">语音包伪装</h3>
-            <p data-i18n="feat-5-p">语音列表随档案语言走，消除「语音包国家 ↔ IP 国家」检测异常；时区 / 语言一致性自动预检。</p>
+            <div class="metric">Health · TTS</div>
+            <h3 data-i18n="feat-5-h">指纹深度体检与语音伪装</h3>
+            <p data-i18n="feat-5-p">一键检测 webdriver、WebRTC 真实公网 IP 泄漏、Canvas 稳定性、WebGL 软渲染与 UA Client Hints；TTS 语音列表与时区自动对齐出口。</p>
           </div>
           <div class="feat reveal d1 in">
-            <div class="metric">API · MCP · CDP</div>
-            <h3 data-i18n="feat-6-h">AI 助手与脚本全接入</h3>
-            <p data-i18n="feat-6-p">MCP 支持 ARIA 页面快照（snapshot）、批量交互（act）与后台无感打开不抢焦点；同时提供本地 HTTP API 与 CDP attach。</p>
+            <div class="metric">Local · Remote MCP</div>
+            <h3 data-i18n="feat-6-h">本地与远程 AI Agent 全接入</h3>
+            <p data-i18n="feat-6-p">同时支持本机 stdio 与远程 Streamable HTTP MCP：每个 AI 独立令牌、Host 白名单、后台无头静默运行、ARIA 快照、批量交互与来源审计日志。</p>
           </div>
         </div>
       </div>
@@ -177,7 +177,7 @@
         </div>
         <div class="step">
           <span class="sidx">03</span>
-          <div><h3 data-i18n="step-3-h">自动化</h3><p data-i18n="step-3-p">MCP 原生支持页面快照与批量操作且不抢前台焦点，亦可走本地 API 或 CDP attach 接入 Playwright。</p></div>
+          <div><h3 data-i18n="step-3-h">自动化</h3><p data-i18n="step-3-p">通过本机 stdio 或远程 Streamable HTTP MCP 让 AI Agent 后台无头操控页面，亦可走本地 API 或 CDP attach 接入 Playwright。</p></div>
         </div>
       </div>
     </div>

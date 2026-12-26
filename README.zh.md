@@ -14,6 +14,12 @@ ZenCloak 以「指纹档案」为单位管理多个浏览器身份：每个档�
 
 ## 📦 版本亮点
 
+**v0.10.0（测试版）**
+- **远程 Streamable HTTP MCP 入口（`/mcp`）**：支持云端 AI 与自主 Agent（Muse、Claude、ChatGPT、OpenClaw 等）通过自建隧道（Cloudflare Tunnel / Tailscale / ZeroTier）远程操控指纹档案；独立固定端口（默认 `127.0.0.1:18923`）仅暴露 `/mcp`，物理隔离 `/api/*` 与桌面 UI，本地 stdio MCP 零改动
+- **每个 AI 独立令牌 & 来源审计**：按 AI 名称独立生成 32 字节随机令牌（Windows DPAPI 加密存盘、不进备份与日志，支持独立复制/刷新/改名/吊销）；审计日志自动标注来源 AI 名称并支持按 AI 筛选排查报错
+- **远程启动后台无头运行（`headless_launch`）**：设置页一键开启，远程 AI 启动的浏览器在后台无窗口静默运行，不打扰日常工作（桌面端手动启动不受影响）
+- **全维度安全与稳定加固（486 passed）**：Host 头白名单防 DNS Rebinding、令牌+IP 双维度限流、120s 超时、`act_page` 默认禁用、远程截图直出 base64 PNG、远程/导出代理密码脱敏、Zip Slip 与 SSRF 全面加固、R6 本机硬件指纹克隆（`/api/profiles/clone-local`）、指纹体检升级（Canvas/WebRTC/WebGL/UA-CH）及 GitHub Actions CI
+
 **v0.9.0**
 - 新增 **工作台（应用多开 / 代理池 / 2·4 分屏多屏工作台）**：内置 Muse / ChatGPT / Claude / Gemini / X 官方矢量 Logo 预设并支持自定义应用；100% 复用既有独立指纹档案、扩展、Cookie 与 Mihomo 代理出口
 - **无闪烁 `--app` 嵌入与 DWM 硬件裁剪宿主（`ZenCloakClipHost`）**：屏外启动消除闪烁，每窗口独立 COM STA 线程裁掉 30px 标题栏与 7px 边框，并修复 `viewport=None` 右侧视口裁切
@@ -65,22 +71,17 @@ ZenCloak 以「指纹档案」为单位管理多个浏览器身份：每个档�
 
 ## 特性
 
-- 多指纹档案：指纹种子、时区、语言、屏幕、CPU 核数、设备内存、User-Agent
-- 可插拔浏览器内核：CloakBrowser（默认）、实验性 Camoufox（Firefox stealth）、标准 Chromium 保底降级
-- 内置 Mihomo 代理：订阅导入 / 刷新 / 删除、机场节点自动展开、按地区筛选、并发测速（真实代理延迟）、出口 IP 检测
-- HTTP / SOCKS5 手动代理，支持用户名密码；密码使用 Windows DPAPI 加密落盘
-- 一致性预检：启动后自动比对出口 IP 归属地与档案时区 / 语言，不一致时警告并支持一键修正
-- TTS 语音包伪装：按档案语言重写 speechSynthesis 语音列表，修复「语音包国家 ↔ IP 国家」异常
-- 指纹体检报告：一键深检 webdriver 痕迹、WebRTC 泄漏、Canvas 噪声、UA、配置生效情况
-- 类人鼠标、键盘、滚动行为（`humanize`）
-- 独立持久化 profile：cookie、登录态、历史数据按档案隔离
-- 一键启动 / 停止浏览器窗口，支持批量启停、回收站、档案导入导出复制
-- 加密全量备份：全部档案 + 登录态打包为口令保护的 AES-256 压缩包
-- 内置 BrowserScan、FingerprintJS、BrowserLeaks、Incolumitas 检测站点入口
-- MCP Server：ZCode / Claude Desktop / Cursor 等 AI 助手直接操控指纹浏览器（见 [docs/mcp.md](docs/mcp.md)）
+- 多指纹档案：指纹种子、56 种时区、39 种语言、屏幕、CPU 核数、设备内存、User-Agent，并支持 R6 本机硬件指纹克隆（`/api/profiles/clone-local`）
+- 多主力浏览器内核：CloakBrowser（默认）、官方 Google Chrome 正式版（`chrome`）、实验性 Camoufox（Firefox stealth）
+- 多应用工作台（`档案管理 | 工作台`）：内置 Muse / ChatGPT / Claude / Gemini / X 等应用预设与自定义站点，支持单屏快切、集中代理池与 DWM 硬件裁剪 2/4 分屏多开
+- 内置 Mihomo 代理：订阅与多协议单链节点池导入（`vless/vmess/trojan/ss/hy2/tuic/socks5/http`）、并发真实延迟测速、`cn_direct` 国内直连分流、Fail-Closed 防泄漏硬化与换 IP 回调
+- HTTP / SOCKS5 手动代理，密码使用 Windows DPAPI 加密落盘并在档案导出/远程 MCP 中自动脱敏
+- 一致性预检与自动时区：全量 HTTPS 出口 IP 归属地比对，支持一键修正或启动自动对齐
+- TTS 语音包伪装与升级版指纹体检：覆盖 webdriver、WebRTC IPv4/IPv6/真实公网 IP 泄漏、Canvas 同页稳定性、WebGL 软渲染检测、UA Client Hints 与配置核验
+- 类人行为（`humanize`）、每档案扩展管理（目录 / `.crx`）、Cookie 导入导出、原地翻译与加密全量备份（AES-256）
+- 本地 & 远程双模 MCP Server：同时支持本机 stdio（`zencloak-mcp`）与远程 Streamable HTTP（`/mcp`，多 AI 独立令牌 + 后台无头运行 + 来源审计，见 [docs/mcp.md](docs/mcp.md)）
 - CDP attach 模式：外部 Playwright / Selenium 脚本可直接接入运行中的档案（见 [docs/attach.md](docs/attach.md)）
-- 本地 API 只监听 `127.0.0.1` 随机端口，Bearer 令牌鉴权
-- 首次启动自动创建「本地档案」，默认匹配本机 Windows / Asia/Shanghai / zh-CN
+- 本地 API 只监听 `127.0.0.1` 随机端口，Bearer 令牌与 Host 防 DNS Rebinding 双重保护
 
 ## 环境要求
 
@@ -129,25 +130,34 @@ python -m zencloak
 
 ```
 src/zencloak/
-├── app.py             # 桌面入口：uvicorn + pywebview
-├── api.py             # 本地 FastAPI 接口
-├── mcp.py             # MCP Server：AI 助手操控指纹浏览器
+├── app.py                  # 桌面入口：uvicorn + pywebview + 托盘
+├── api.py                  # 本地 FastAPI 接口 + /mcp 路由
+├── mcp.py                  # 本地 stdio MCP Server（zencloak-mcp）
 ├── core/
-│   ├── fingerprint.py # 指纹参数与默认档案
-│   ├── models.py      # 档案数据模型与校验
-│   ├── profiles.py    # 档案 JSON 存储
-│   ├── sessions.py    # CloakBrowser 会话管理
-│   ├── mihomo.py      # 内置 Mihomo 代理与真实延迟测速
-│   ├── subscriptions.py # 订阅导入 / 机场节点展开 / 刷新
-│   ├── consistency.py # 出口 IP 与指纹一致性预检
-│   ├── health.py      # 指纹体检探测脚本与报告
-│   └── secrets.py     # DPAPI 加密存储
-└── ui/                # 桌面 UI（HTML / CSS / JS）
+│   ├── remote_mcp.py       # 远程 Streamable HTTP MCP、多 AI 令牌与审计
+│   ├── workspace.py        # DWM 硬件裁剪宿主与 2/4 分屏工作台管理
+│   ├── workspace_store.py  # 工作台应用与布局持久化
+│   ├── sessions.py         # 浏览器会话管理、无头启动与页面操作
+│   ├── launchers.py        # CloakBrowser / 官方 Chrome / Camoufox 适配器
+│   ├── mihomo.py           # 内置 Mihomo 代理与真实延迟测速
+│   ├── subscriptions.py    # 订阅导入 / 机场节点展开 / 刷新
+│   ├── proxy_uri.py        # 多协议单链解析与 SSRF 链接校验
+│   ├── chromium_hardening.py # Fail-Closed 代理硬化与原生 Preferences
+│   ├── extensions.py       # 每档案扩展与安全 .crx 导入
+│   ├── cookies.py          # Cookie SQLite/Netscape/JSON 导入导出
+│   ├── fingerprint.py      # 指纹参数与 R6 本机克隆
+│   ├── consistency.py      # HTTPS 出口 IP 与指纹一致性预检
+│   ├── health.py           # 指纹体检探测脚本与报告
+│   ├── backup.py           # AES-256 加密备份 / 恢复
+│   ├── lock.py             # Windows Named Mutex 单实例锁
+│   ├── shutdown.py         # 统一退出清理与 TerminateProcess 看门狗
+│   └── secrets.py          # Windows DPAPI 加密存储
+└── ui/                     # 桌面 UI（HTML / CSS / JS）
 ```
 
 ## AI 助手集成（MCP）
 
-ZenCloak 内置 MCP Server，让 ZCode / Claude Desktop / Cursor 等 AI 助手直接操控指纹浏览器：启动停止档案、打开网址、读取页面、截图、跑指纹体检。配置方法与工具列表见 [docs/mcp.md](docs/mcp.md)。
+ZenCloak 同时内置 **本机 stdio MCP**（ZCode / Claude Desktop / Cursor / Codex）与 **远程 Streamable HTTP MCP**（支持云端 Agent 通过自建隧道接入，含多 AI 独立令牌、后台无头运行与来源审计日志）。配置方法与工具列表见 [docs/mcp.md](docs/mcp.md)。
 
 ## 测试
 

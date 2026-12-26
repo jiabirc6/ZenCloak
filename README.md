@@ -10,6 +10,12 @@ ZenCloak manages multiple browser identities through "profiles": every profile o
 
 ## 📦 Release highlights
 
+**v0.10.0 (Pre-release)**
+- **Remote Streamable HTTP MCP (`/mcp`)** (`core/remote_mcp.py`): let cloud AI agents (Muse, Claude, ChatGPT, OpenClaw, etc.) drive ZenCloak securely over your own tunnel (Cloudflare Tunnel / Tailscale / ZeroTier), while keeping local stdio MCP untouched
+- **Per-AI independent tokens & audit attribution**: create, copy, rotate, rename, and revoke dedicated 32-byte tokens per AI (Windows DPAPI encrypted, excluded from backups/logs); JSONL audit logs tag every call/error with `client_name` and support filtering by AI in Settings
+- **Remote headless launch (`headless_launch`)**: optional toggle to run remotely launched browser sessions completely in the background without popping up windows or interrupting your daily work
+- **Defense-in-depth & audit hardening (486 passed)**: Host-header allowlist (anti-DNS rebinding), token+IP dual rate limiting, 120s tool timeout, `act_page` disabled by default, base64 `ImageContent` screenshots, proxy-password redaction on remote/export paths, Zip Slip & SSRF hardening, R6 host hardware clone (`/api/profiles/clone-local`), upgraded Canvas/WebRTC/WebGL/UA-CH health probes, and GitHub Actions CI
+
 **v0.9.0**
 - Multi-app **Workspace** (`core/workspace.py` & `/api/workspace/*`): switch between `Profiles` and `Workspace` with built-in Muse / ChatGPT / Claude / Gemini / X presets (+ custom sites), **single-stage multi-account switching**, **centralized proxy pool** with batch latency test & one-click binding, and **2/4 split-screen docking**
 - DWM hardware-clipped host (`ZenCloakClipHost`) with per-window COM STA threads, off-screen flicker-free `--app` launch, `viewport=None` auto-fit, and official SVG brand logos
@@ -61,22 +67,18 @@ On first browser launch, if the CloakBrowser kernel is missing, ZenCloak downloa
 
 ## Features
 
-- Multiple fingerprint profiles: seed, timezone, locale, screen, CPU cores, device memory, User-Agent
-- Pluggable browser kernels: CloakBrowser (default), experimental Camoufox (Firefox stealth), vanilla Chromium as a no-stealth fallback
-- Built-in Mihomo proxy: subscription import / refresh / delete, airport node expansion, region filtering, concurrent latency tests (real proxy delay), egress IP detection
-- Manual HTTP / SOCKS5 proxy with username & password; passwords encrypted at rest via Windows DPAPI
-- Consistency pre-check: compares egress IP geolocation against the profile timezone / locale, warns on mismatch and fixes the timezone in one click
-- TTS voice spoofing: rewrites the speechSynthesis voice list to match the profile locale, fixing "voice pack country vs IP country" anomalies
-- Fingerprint health report: one-click deep check of webdriver traces, WebRTC leaks, Canvas noise, UA and applied settings
-- Human-like mouse, keyboard and scrolling behavior (`humanize`)
-- Isolated persistent profiles: cookies, login state and history per profile
-- One-click launch / stop, batch start/stop, recycle bin, profile import / export / duplicate
-- Encrypted full backup: all profiles + login state into an AES-256 passphrase-protected archive
-- Built-in entries to BrowserScan, FingerprintJS, BrowserLeaks and Incolumitas
-- MCP server: let AI assistants (ZCode / Claude Desktop / Cursor) drive the browser directly (see [docs/mcp.md](docs/mcp.md))
+- Multiple fingerprint profiles: seed, timezone (56), locale (39), screen, CPU cores, device memory, User-Agent, plus one-click host hardware clone (`/api/profiles/clone-local`)
+- Pluggable browser kernels: CloakBrowser (default), official Google Chrome (`chrome`), and experimental Camoufox (Firefox stealth)
+- Multi-app Workspace (`Profiles | Workspace`): single-stage multi-account switching, centralized proxy pool, and 2/4 split-screen DWM-clipped docking with built-in AI app presets & custom sites
+- Built-in Mihomo proxy: subscription & multi-protocol URI pool import (`vless/vmess/trojan/ss/hy2/tuic/socks5/http`), concurrent real-latency tests, `cn_direct` split routing, fail-closed WebRTC/QUIC/DNS hardening, and SSRF-safe IP rotation URL
+- Manual HTTP / SOCKS5 proxy with username & password; passwords encrypted at rest via Windows DPAPI and redacted on exports / remote MCP
+- Consistency pre-check: compares HTTPS egress IP geolocation against the profile timezone / locale, warns on mismatch and fixes the timezone in one click (or auto-aligns on launch)
+- TTS voice spoofing & deep fingerprint health report: checks webdriver, WebRTC IPv4/IPv6/real-IP leaks, Canvas stability, WebGL soft-rendering, UA Client Hints, and applied settings
+- Human-like mouse, keyboard and scrolling behavior (`humanize`), per-profile extensions (unpacked / `.crx`), cookie import/export, and in-place page translation
+- Isolated persistent profiles: cookies, login state and history per profile; favorite pinning, live RAM usage, batch start/stop, recycle bin, and encrypted AES-256 full backup / restore
+- Local & Remote MCP servers: drive ZenCloak via local stdio (`zencloak-mcp`) or Remote Streamable HTTP (`/mcp`) with per-AI tokens, Host allowlist, background headless launch, and audit logs (see [docs/mcp.md](docs/mcp.md))
 - CDP attach mode: external Playwright / Selenium scripts can attach to a running profile (see [docs/attach.md](docs/attach.md))
-- Local API bound to `127.0.0.1` on a random port, Bearer-token protected
-- First run auto-creates a "Local" profile matching your machine (Windows / Asia/Shanghai / zh-CN)
+- Local API bound to `127.0.0.1` on a random port, Bearer-token and Host-allowlist protected
 
 ## Requirements
 
@@ -124,26 +126,34 @@ python -m zencloak
 
 ```
 src/zencloak/
-├── app.py             # desktop entry: uvicorn + pywebview
-├── api.py             # local FastAPI
-├── mcp.py             # MCP server for AI assistants
+├── app.py                  # desktop entry: uvicorn + pywebview + tray
+├── api.py                  # local FastAPI + /mcp mount
+├── mcp.py                  # local stdio MCP server (zencloak-mcp)
 ├── core/
-│   ├── fingerprint.py # fingerprint parameters & default profile
-│   ├── models.py      # profile schema & validation
-│   ├── profiles.py    # profile JSON storage
-│   ├── sessions.py    # CloakBrowser session management
-│   ├── mihomo.py      # built-in Mihomo proxy & real latency tests
-│   ├── subscriptions.py # subscription import / node expansion / refresh
-│   ├── consistency.py # egress IP vs fingerprint pre-check
-│   ├── health.py      # fingerprint health probes & report
-│   ├── backup.py      # encrypted backup / restore
-│   └── secrets.py     # DPAPI encryption
-└── ui/                # desktop UI (HTML / CSS / JS)
+│   ├── remote_mcp.py       # remote Streamable HTTP MCP, per-AI tokens & audit
+│   ├── workspace.py        # DWM clip-host & split-screen workspace manager
+│   ├── workspace_store.py  # workspace apps & layout persistence
+│   ├── sessions.py         # browser session lifecycle, headless & page ops
+│   ├── launchers.py        # CloakBrowser / official Chrome / Camoufox adapters
+│   ├── mihomo.py           # built-in Mihomo proxy & real latency tests
+│   ├── subscriptions.py    # subscription import / node expansion / refresh
+│   ├── proxy_uri.py        # multi-protocol URI parser & SSRF URL guard
+│   ├── chromium_hardening.py # fail-closed proxy & native Chromium prefs
+│   ├── extensions.py       # per-profile extension & safe .crx import
+│   ├── cookies.py          # Cookie SQLite/Netscape/JSON import & export
+│   ├── fingerprint.py      # fingerprint defaults & R6 host hardware clone
+│   ├── consistency.py      # HTTPS egress IP vs fingerprint pre-check
+│   ├── health.py           # fingerprint health probes & report
+│   ├── backup.py           # AES-256 encrypted backup / restore
+│   ├── lock.py             # Windows Named Mutex single-instance lock
+│   ├── shutdown.py         # clean teardown & TerminateProcess watchdog
+│   └── secrets.py          # Windows DPAPI encryption
+└── ui/                     # desktop UI (HTML / CSS / JS)
 ```
 
 ## AI assistant integration (MCP)
 
-ZenCloak ships an MCP server so ZCode / Claude Desktop / Cursor can launch profiles, open URLs, read pages, take screenshots and run health checks. Setup and tool list: [docs/mcp.md](docs/mcp.md).
+ZenCloak supports both **local stdio MCP** (ZCode / Claude Desktop / Cursor / Codex) and **Remote Streamable HTTP MCP** (cloud AI agents over Cloudflare Tunnel / Tailscale with per-AI tokens, background headless launch, and audit logs). Setup and tool list: [docs/mcp.md](docs/mcp.md).
 
 ## Tests
 
