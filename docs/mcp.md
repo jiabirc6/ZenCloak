@@ -144,6 +144,7 @@ tailscale serve --bg --https=443 --set-path=/mcp http://127.0.0.1:18923/mcp
 
 - **开启后，持有令牌的人可远程操控你的浏览器档案**；令牌只存本机配置（Windows DPAPI 加密），绝不写入仓库、日志或加密备份，请通过保险库妥善保管，切勿发在聊天记录中。
 - **默认只绑 `127.0.0.1`**：严禁无保护直接暴露到公网；仅在明确了解风险并二次确认后才可勾选 `0.0.0.0`。
-- **权限分级**：默认仅开放只读与会话基础类工具（`list_profiles`、`list_sessions`、`list_pages`、`read_page`、`screenshot_page`、`snapshot_page`、`fingerprint_health_check`、`check_consistency`、`launch_session`、`stop_session`、`open_url`）；`act_page` 默认禁用。
+- **权限分级与单 AI 细粒度白名单**：默认仅开放只读与会话基础类工具（`list_profiles`、`list_sessions`、`list_pages`、`read_page`、`screenshot_page`、`snapshot_page`、`wait_for_selector`、`fingerprint_health_check`、`batch_health_check`、`check_consistency`、`launch_session`、`stop_session`、`open_url`、`request_human_takeover`）；`act_page` 默认禁用。每个 AI 令牌还可在设置页点击「权限」单独配置「可访问的档案白名单」与 `act_page` 独立覆写（跟随全局 / 允许 / 禁止）。
+- **人工接管协作（`request_human_takeover`）**：远程 AI 遇到滑块/验证码/2FA 时可调用 `request_human_takeover(profile_id, reason)`，ZenCloak 桌面端顶部将弹出接管横幅，支持一键「定位窗口」或「有头重启接管」（将无头会话切换为可见窗口供人工处理）。
 - **限流、超时与审计**：内置「令牌 + 来源 IP」与「令牌全局」双维度每分钟 60 次限流（超限返回 `429`）、单次工具调用 120 秒超时保护；每次调用写入 `~/.zencloak/logs/remote_mcp_audit.jsonl`（仅记录时间、工具名、档案名、结果与耗时，不记录令牌和页面正文）。
 - **随时熔断**：如怀疑令牌泄露，在设置页点击 **「吊销令牌」** 或关闭总开关即可立即生效。

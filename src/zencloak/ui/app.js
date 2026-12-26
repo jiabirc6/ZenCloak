@@ -981,6 +981,7 @@ async function loadSessions() {
     }
     updateProfileStatuses();
     renderSessionControls();
+    if (typeof pollRemoteTakeovers === "function") pollRemoteTakeovers();
     const sig = JSON.stringify(
       state.sessions.map((s) => [s.profile_id, s.status, s.error || ""])
     );
@@ -1674,6 +1675,7 @@ function openSettingsModal() {
   $("settingsModal").hidden = false;
   if (typeof loadRemoteMcpSettings === "function") loadRemoteMcpSettings();
   if (typeof loadRemoteMcpLogs === "function") loadRemoteMcpLogs();
+  if (typeof loadScheduledTasks === "function") loadScheduledTasks();
 }
 
 async function runBackup() {
@@ -1874,6 +1876,49 @@ function bindEvents() {
   }
   if ($("remoteMcpOpenLogsBtn")) {
     $("remoteMcpOpenLogsBtn").addEventListener("click", openRemoteMcpLogsDir);
+  }
+  if ($("taskCreateBtn")) {
+    $("taskCreateBtn").addEventListener("click", createScheduledTask);
+  }
+  if ($("taskRefreshBtn")) {
+    $("taskRefreshBtn").addEventListener("click", loadScheduledTasks);
+  }
+  if ($("takeoverLocateBtn")) {
+    $("takeoverLocateBtn").addEventListener("click", async () => {
+      if (!_activeTakeover) return;
+      try {
+        await api(`/api/sessions/${encodeURIComponent(_activeTakeover.profile_id)}/locate`, {
+          method: "POST",
+        });
+      } catch (err) {
+        toast(`定位失败（可能为无头模式，请点「转为有头窗口接管」）: ${err.message}`, true);
+      }
+    });
+  }
+  if ($("takeoverHeadedBtn")) {
+    $("takeoverHeadedBtn").addEventListener("click", async () => {
+      if (!_activeTakeover) return;
+      try {
+        await api(
+          `/api/remote-mcp/takeovers/${encodeURIComponent(_activeTakeover.id)}/relaunch-headed`,
+          { method: "POST" }
+        );
+        $("takeoverBanner").hidden = true;
+        toast("已转为有头桌面窗口启动，请在浏览器中完成人工处理");
+      } catch (err) {
+        toast(`切换有头窗口失败: ${err.message}`, true);
+      }
+    });
+  }
+  if ($("takeoverDismissBtn")) {
+    $("takeoverDismissBtn").addEventListener("click", async () => {
+      if (!_activeTakeover) return;
+      await api(
+        `/api/remote-mcp/takeovers/${encodeURIComponent(_activeTakeover.id)}/dismiss`,
+        { method: "POST" }
+      );
+      $("takeoverBanner").hidden = true;
+    });
   }
   $("quitBtn").addEventListener("click", quitApp);
   $("recycleBackBtn").addEventListener("click", hideRecycleBin);

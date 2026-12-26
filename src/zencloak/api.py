@@ -41,6 +41,7 @@ from zencloak.core.models import normalize_start_url
 from zencloak.core.profiles import ProfileStore
 from zencloak.core.proxy_uri import validate_public_http_url, validate_rotation_url
 from zencloak.core.remote_mcp import RemoteMcpRuntime
+from zencloak.core.scheduler import TaskScheduler
 from zencloak.core.sessions import SessionError, SessionManager
 from zencloak.core.shutdown import spawn_hard_exit
 from zencloak.core.window import collect_profile_memory
@@ -1300,6 +1301,7 @@ def create_app(
             "list_sessions": list_sessions,
             "launch_session": launch_session,
             "stop_session": stop_session,
+            "locate_session": locate_session,
             "open_url": open_session_url,
             "list_pages": session_pages,
             "read_page": session_page_content,
@@ -1313,6 +1315,19 @@ def create_app(
     )
     remote_mcp_holder.append(remote_mcp)
     app.state.remote_mcp = remote_mcp
+
+    task_scheduler = TaskScheduler(
+        data_dir=store.data_dir,
+        handlers={
+            "list_sessions": list_sessions,
+            "launch_session": launch_session,
+            "stop_session": stop_session,
+            "open_url": open_session_url,
+            "act_page": session_page_act,
+        },
+        resolve_profile_name=_resolve_profile_name,
+    )
+    app.state.task_scheduler = task_scheduler
 
     @app.get("/api/remote-mcp/settings")
     def get_remote_mcp_settings() -> dict:
@@ -1375,14 +1390,89 @@ def create_app(
     @app.patch("/api/remote-mcp/tokens/{token_id}")
     def rename_remote_mcp_token(token_id: str, payload: dict[str, Any]) -> dict:
         try:
-            settings = remote_mcp.store.rename_token(
-                token_id, str(payload.get("name") or "")
+            settings = remote_mcp.store.update_token(
+                token_id,
+                name=str(payload["name"]) if "name" in payload else None,
+                allowed_profile_ids=(
+                    payload["allowed_profile_ids"]
+                    if "allowed_profile_ids" in payload
+                    else None
+                ),
+                allow_actions=(
+                    payload["allow_actions"] if "allow_actions" in payload else ...
+                ),
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="令牌不存在") from exc
         return _remote_mcp_payload(settings)
+
+    @app.get("/api/remote-mcp/takeovers")
+    def list_remote_mcp_takeovers() -> dict:
+        return {"items": remote_mcp.list_takeovers()}
+
+    @app.post("/api/remote-mcp/takeovers/{takeover_id}/dismiss")
+    def dismiss_remote_mcp_takeover(takeover_id: str) -> dict:
+        remote_mcp.dismiss_takeover(takeover_id)
+        return {"ok": True}
+
+    @app.post("/api/remote-mcp/takeovers/{takeover_id}/relaunch-headed")
+    def relaunch_headed_for_takeover(takeover_id: str) -> dict:
+        items = remote_mcp.list_takeovers()
+        target = next((t for t in items if t["id"] == takeover_id), None)
+        if target is None:
+            raise HTTPException(status_code=404, detail="接管请求不存在")
+        pid = target["profile_id"]
+        profile = profile_or_404(pid)
+        sessions.stop(pid)
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline:
+            if sessions.status(pid).get("status") in {"stopped", "error"}:
+                break
+            time.sleep(0.15)
+        res = sessions.launch(profile, headless=False)
+        remote_mcp.dismiss_takeover(takeover_id)
+        return {"ok": True, "session": res}
+
+    @app.get("/api/tasks")
+    def list_scheduled_tasks() -> list[dict]:
+        return task_scheduler.list_tasks()
+
+    @app.post("/api/tasks")
+    def create_scheduled_task(payload: dict[str, Any]) -> dict:
+        try:
+            return task_scheduler.create_task(payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.patch("/api/tasks/{task_id}")
+    def update_scheduled_task(task_id: str, payload: dict[str, Any]) -> dict:
+        try:
+            return task_scheduler.update_task(task_id, payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="任务不存在") from exc
+
+    @app.delete("/api/tasks/{task_id}")
+    def delete_scheduled_task(task_id: str) -> dict:
+        try:
+            task_scheduler.delete_task(task_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="任务不存在") from exc
+        return {"ok": True}
+
+    @app.post("/api/tasks/{task_id}/run")
+    def run_scheduled_task_now(task_id: str) -> dict:
+        try:
+            return task_scheduler.run_task_now(task_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="任务不存在") from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     @app.post("/api/remote-mcp/tokens/{token_id}/rotate")
     def rotate_remote_mcp_token(token_id: str) -> dict:

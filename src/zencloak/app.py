@@ -294,6 +294,10 @@ def main(argv: list[str] | None = None) -> None:
         app.state.remote_mcp.reconcile_listener()
     except Exception:
         pass
+    try:
+        app.state.task_scheduler.start()
+    except Exception:
+        pass
     runtime_info = write_runtime_info(args.data_dir, url, api_token)
 
     quitting = threading.Event()
@@ -501,6 +505,10 @@ def main(argv: list[str] | None = None) -> None:
         stop_everything(sessions, proxy_manager, server, wait=True)
         try:
             app.state.remote_mcp.stop_listener()
+        except Exception:
+            pass
+        try:
+            app.state.task_scheduler.stop()
         except Exception:
             pass
         try:

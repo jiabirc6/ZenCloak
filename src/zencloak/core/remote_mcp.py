@@ -363,6 +363,18 @@ class RemoteMcpStore:
                 value = str(item.get("value") or "")
                 if not tid or not value or storage == "none":
                     continue
+                raw_allowed = item.get("allowed_profile_ids")
+                allowed_ids = (
+                    [str(x).strip() for x in raw_allowed if str(x).strip()]
+                    if isinstance(raw_allowed, list)
+                    else []
+                )
+                raw_allow_actions = item.get("allow_actions")
+                allow_actions = (
+                    bool(raw_allow_actions)
+                    if isinstance(raw_allow_actions, bool)
+                    else None
+                )
                 tokens.append(
                     {
                         "id": tid,
@@ -372,6 +384,8 @@ class RemoteMcpStore:
                         "created_at": item.get("created_at"),
                         "updated_at": item.get("updated_at") or item.get("created_at"),
                         "last_used_at": item.get("last_used_at"),
+                        "allowed_profile_ids": allowed_ids,
+                        "allow_actions": allow_actions,
                     }
                 )
         elif loaded.get("token_value") and str(loaded.get("token_storage") or "none") != "none":
@@ -386,6 +400,8 @@ class RemoteMcpStore:
                     "created_at": loaded.get("token_updated_at"),
                     "updated_at": loaded.get("token_updated_at"),
                     "last_used_at": None,
+                    "allowed_profile_ids": [],
+                    "allow_actions": None,
                 }
             )
         data["tokens"] = tokens
@@ -405,6 +421,8 @@ class RemoteMcpStore:
             "created_at": item.get("created_at"),
             "updated_at": item.get("updated_at"),
             "last_used_at": item.get("last_used_at"),
+            "allowed_profile_ids": list(item.get("allowed_profile_ids") or []),
+            "allow_actions": item.get("allow_actions"),
         }
 
     def get_settings(self) -> dict[str, Any]:
@@ -459,13 +477,25 @@ class RemoteMcpStore:
         with self._lock:
             raw = self._read_raw_unlocked()
             candidates = [
-                (item["id"], item["name"], _decrypt_token(item["storage"], item["value"]))
+                (
+                    item["id"],
+                    item["name"],
+                    list(item.get("allowed_profile_ids") or []),
+                    item.get("allow_actions"),
+                    _decrypt_token(item["storage"], item["value"]),
+                )
                 for item in raw["tokens"]
             ]
-        matched: dict[str, str] | None = None
-        for tid, name, expected in candidates:
+        matched: dict[str, Any] | None = None
+        for tid, name, allowed_ids, allow_actions, expected in candidates:
             if expected and hmac.compare_digest(expected, provided):
-                matched = {"token": provided, "token_id": tid, "client_name": name}
+                matched = {
+                    "token": provided,
+                    "token_id": tid,
+                    "client_name": name,
+                    "allowed_profile_ids": allowed_ids,
+                    "allow_actions": allow_actions,
+                }
         return matched
 
     def touch_token_used(self, token_id: str) -> None:
@@ -532,25 +562,52 @@ class RemoteMcpStore:
                 "created_at": now,
                 "updated_at": now,
                 "last_used_at": None,
+                "allowed_profile_ids": [],
+                "allow_actions": None,
             }
             raw["tokens"].append(item)
             self._write_raw_unlocked(raw)
         return token, self._public_token_meta(item), self.get_settings()
 
-    def rename_token(self, token_id: str, name: str) -> dict[str, Any]:
-        clean = " ".join(str(name or "").split()).strip()
-        if not clean:
-            raise ValueError("AI 名称不能为空")
+    def update_token(
+        self,
+        token_id: str,
+        *,
+        name: str | None = None,
+        allowed_profile_ids: list[str] | None = None,
+        allow_actions: Any = ...,
+    ) -> dict[str, Any]:
         with self._lock:
             raw = self._read_raw_unlocked()
             for item in raw["tokens"]:
                 if item["id"] == token_id:
-                    item["name"] = clean[:40]
+                    if name is not None:
+                        clean = " ".join(str(name or "").split()).strip()
+                        if not clean:
+                            raise ValueError("AI 名称不能为空")
+                        item["name"] = clean[:40]
+                    if allowed_profile_ids is not None:
+                        cleaned_ids = []
+                        seen: set[str] = set()
+                        for pid in allowed_profile_ids:
+                            p = str(pid or "").strip()
+                            if p and p not in seen:
+                                seen.add(p)
+                                cleaned_ids.append(p)
+                        item["allowed_profile_ids"] = cleaned_ids
+                    if allow_actions is not ...:
+                        if allow_actions is None or allow_actions == "":
+                            item["allow_actions"] = None
+                        else:
+                            item["allow_actions"] = bool(allow_actions)
                     self._write_raw_unlocked(raw)
                     break
             else:
                 raise KeyError("令牌不存在")
         return self.get_settings()
+
+    def rename_token(self, token_id: str, name: str) -> dict[str, Any]:
+        return self.update_token(token_id, name=name)
 
     def rotate_token(self, token_id: str) -> tuple[str, dict[str, Any], dict[str, Any]]:
         token = secrets.token_urlsafe(32)
@@ -684,6 +741,8 @@ class _GatedRemoteMcpASGI:
                 "token_id": auth_info["token_id"],
                 "client_name": auth_info["client_name"],
                 "client_ip": client_ip,
+                "allowed_profile_ids": auth_info.get("allowed_profile_ids") or [],
+                "allow_actions": auth_info.get("allow_actions"),
             }
         )
         try:
@@ -719,8 +778,47 @@ class RemoteMcpRuntime:
         self._bound_port: int | None = None
         self._last_error: str | None = None
 
+        # Pending human takeover alerts raised by remote AI agents
+        self._takeover_lock = threading.Lock()
+        self._takeovers: list[dict[str, Any]] = []
+
         self._mcp = self._build_mcp_server()
         self._mcp_asgi = self._mcp.streamable_http_app()
+
+    def list_takeovers(self) -> list[dict[str, Any]]:
+        with self._takeover_lock:
+            return [dict(item) for item in self._takeovers]
+
+    def dismiss_takeover(self, takeover_id: str) -> bool:
+        with self._takeover_lock:
+            before = len(self._takeovers)
+            self._takeovers = [t for t in self._takeovers if t["id"] != takeover_id]
+            return len(self._takeovers) < before
+
+    def _add_takeover(
+        self,
+        *,
+        profile_id: str,
+        profile_name: str | None,
+        client_name: str | None,
+        reason: str,
+    ) -> dict[str, Any]:
+        entry = {
+            "id": uuid.uuid4().hex[:10],
+            "profile_id": profile_id,
+            "profile_name": profile_name or profile_id,
+            "client_name": client_name or "远程 AI",
+            "reason": " ".join(str(reason or "需要人工协助完成验证").split())[:200],
+            "created_at": _utc_now(),
+        }
+        with self._takeover_lock:
+            # Replace any older pending alert for the same profile
+            self._takeovers = [
+                t for t in self._takeovers if t["profile_id"] != profile_id
+            ]
+            self._takeovers.insert(0, entry)
+            self._takeovers = self._takeovers[:10]
+        return entry
 
     def _build_mcp_server(self) -> FastMCP:
         # Disable SDK's hardcoded localhost-only DNS rebinding check because our
@@ -749,14 +847,36 @@ class RemoteMcpRuntime:
             client_name = client_ctx.get("client_name")
             token_id = client_ctx.get("token_id")
             client_ip = client_ctx.get("client_ip")
+            allowed_pids = client_ctx.get("allowed_profile_ids") or []
+            token_allow_actions = client_ctx.get("allow_actions")
             if token_id:
                 try:
                     self.store.touch_token_used(token_id)
                 except Exception:  # noqa: BLE001 - never fail tool call on timestamp update
                     pass
+            # Enforce per-AI profile allowlist when configured
+            if profile_id and allowed_pids and profile_id not in allowed_pids:
+                err = f"当前 AI 令牌无权访问档案 {profile_name or profile_id}（不在该令牌的档案白名单内）"
+                self.audit.record(
+                    tool=tool_name,
+                    profile_id=profile_id,
+                    profile_name=profile_name,
+                    ok=False,
+                    duration_ms=int((time.monotonic() - started) * 1000),
+                    error=err,
+                    client_ip=client_ip,
+                    client_name=client_name,
+                    token_id=token_id,
+                )
+                raise RuntimeError(err)
             if tool_name in ACTION_TOOLS:
-                if not self.store.get_settings().get("allow_actions"):
-                    err = "远程页面交互动作（act_page）已禁用，请在 ZenCloak 设置中手动开启"
+                effective_allow_actions = (
+                    token_allow_actions
+                    if isinstance(token_allow_actions, bool)
+                    else bool(self.store.get_settings().get("allow_actions"))
+                )
+                if not effective_allow_actions:
+                    err = "远程页面交互动作（act_page）已禁用，请在 ZenCloak 设置中开启"
                     self.audit.record(
                         tool=tool_name,
                         profile_id=profile_id,
@@ -817,22 +937,34 @@ class RemoteMcpRuntime:
 
         @server.tool()
         async def list_profiles() -> str:
-            """列出全部指纹档案（含 id、名称、代理、时区等字段，已脱敏代理密码）。"""
+            """列出当前 AI 令牌有权访问的指纹档案（已脱敏代理密码）。"""
             profiles = await _call_tool(
                 "list_profiles", None, self._handlers["list_profiles"]
             )
+            allowed = (_CURRENT_CLIENT.get() or {}).get("allowed_profile_ids") or []
+            allowed_set = set(allowed)
             safe = [
-                _redact_profile_for_remote(p) if isinstance(p, dict) else p
+                _redact_profile_for_remote(p)
                 for p in (profiles or [])
+                if isinstance(p, dict) and (not allowed_set or p.get("id") in allowed_set)
             ]
             return _json_text(safe)
 
         @server.tool()
         async def list_sessions() -> str:
-            """列出当前会话状态（哪些档案在运行、启动时间、错误信息）。"""
-            return _json_text(
-                await _call_tool("list_sessions", None, self._handlers["list_sessions"])
+            """列出当前会话状态（仅包含该 AI 令牌白名单内的档案）。"""
+            sessions_list = await _call_tool(
+                "list_sessions", None, self._handlers["list_sessions"]
             )
+            allowed = (_CURRENT_CLIENT.get() or {}).get("allowed_profile_ids") or []
+            allowed_set = set(allowed)
+            if allowed_set and isinstance(sessions_list, list):
+                sessions_list = [
+                    s
+                    for s in sessions_list
+                    if isinstance(s, dict) and s.get("profile_id") in allowed_set
+                ]
+            return _json_text(sessions_list)
 
         @server.tool()
         async def launch_session(profile_id: str) -> str:
@@ -976,6 +1108,111 @@ class RemoteMcpRuntime:
                     self._handlers["check_consistency"],
                     profile_id,
                 )
+            )
+
+        @server.tool()
+        async def wait_for_selector(
+            profile_id: str,
+            index: int,
+            selector: str,
+            timeout_ms: int = 10000,
+        ) -> str:
+            """等待指定标签页上的元素出现（支持 Playwright 语义选择器），返回最新页面快照。"""
+            return _json_text(
+                await _call_tool(
+                    "wait_for_selector",
+                    profile_id,
+                    self._handlers["act_page"],
+                    profile_id,
+                    index,
+                    {
+                        "steps": [
+                            {
+                                "action": "wait",
+                                "selector": selector,
+                                "ms": min(max(int(timeout_ms), 500), 30000),
+                            }
+                        ],
+                        "return_snapshot": True,
+                    },
+                )
+            )
+
+        @server.tool()
+        async def batch_health_check() -> str:
+            """一次对所有当前运行中（且在白名单内）的档案执行指纹体检并汇总结果。"""
+            def _run_batch() -> list[dict[str, Any]]:
+                all_sessions = self._handlers["list_sessions"]() or []
+                allowed = (_CURRENT_CLIENT.get() or {}).get("allowed_profile_ids") or []
+                allowed_set = set(allowed)
+                results: list[dict[str, Any]] = []
+                for sess in all_sessions:
+                    if not isinstance(sess, dict) or sess.get("status") != "running":
+                        continue
+                    pid = sess.get("profile_id")
+                    if not pid or (allowed_set and pid not in allowed_set):
+                        continue
+                    pname = self._resolve_profile_name(pid)
+                    try:
+                        report = self._handlers["fingerprint_health_check"](pid)
+                        results.append(
+                            {
+                                "profile_id": pid,
+                                "profile_name": pname,
+                                "ok": True,
+                                "summary": report.get("summary"),
+                                "issues": [
+                                    c
+                                    for c in (report.get("checks") or [])
+                                    if c.get("status") != "pass"
+                                ],
+                            }
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        results.append(
+                            {
+                                "profile_id": pid,
+                                "profile_name": pname,
+                                "ok": False,
+                                "error": _format_error(exc),
+                            }
+                        )
+                return results
+
+            return _json_text(await _call_tool("batch_health_check", None, _run_batch))
+
+        @server.tool()
+        async def request_human_takeover(
+            profile_id: str,
+            reason: str = "遇到验证码或二次验证，需要人工接管处理",
+        ) -> str:
+            """遇到验证码/2FA 等人工操作场景时通知桌面端用户接管窗口。"""
+            client_ctx = _CURRENT_CLIENT.get() or {}
+
+            def _trigger() -> dict[str, Any]:
+                entry = self._add_takeover(
+                    profile_id=profile_id,
+                    profile_name=self._resolve_profile_name(profile_id),
+                    client_name=client_ctx.get("client_name"),
+                    reason=reason,
+                )
+                located = False
+                locate_fn = self._handlers.get("locate_session")
+                if locate_fn is not None:
+                    try:
+                        locate_fn(profile_id)
+                        located = True
+                    except Exception:  # noqa: BLE001 - headless or stopped
+                        located = False
+                return {
+                    "ok": True,
+                    "takeover_id": entry["id"],
+                    "located": located,
+                    "message": "已在 ZenCloak 桌面端弹出人工接管提示，请等待用户处理完成后继续。",
+                }
+
+            return _json_text(
+                await _call_tool("request_human_takeover", profile_id, _trigger)
             )
 
         return server

@@ -16,6 +16,9 @@
     - **工具权限分级**：默认开放只读与会话基础类工具（含 `snapshot_page`），交互动作类 `act_page` 默认禁用，需在设置页手动开启
     - **远程截图直出图片**：`screenshot_page` 在远程模式直接返回 base64 PNG 图片内容（MCP `ImageContent`），本地 stdio 仍返回 PNG 路径
   - **远程启动后台无头运行（`headless_launch`）**：设置页可选开关，开启后远程 MCP 启动档案时以 `headless=True` 静默后台运行（不弹窗口不打扰日常工作，兼容 CloakBrowser / Chrome / Camoufox），不影响桌面端手动启动
+  - **AI 令牌细粒度权限与白名单**：每个独立令牌支持配置专属「允许访问的档案白名单」（空列表为全部档案）与独立 `act_page` 覆写开关（跟随全局 / 强制允许 / 强制禁止），`list_profiles`、`list_sessions` 与所有按档案操作的工具均自动生效并写入审计日志
+  - **新增远程 MCP 工具与人工接管协作**：新增 `wait_for_selector`（语义选择器等待）、`batch_health_check`（白名单内运行中档案一键批量体检）与 `request_human_takeover`（验证码/2FA 场景通知桌面端弹出接管横幅，支持「定位窗口 / 有头重启接管 / 已处理」）
+  - **轻量定时任务（Mini-RPA，`core/scheduler.py` + `/api/tasks`）**：设置页新增「定时任务」页签，支持按间隔自动唤醒指定指纹档案、打开网址并顺序执行 `act_page` 动作步骤，支持无头执行、完成后自动关闭、启停切换与立即运行，持久化至 `data/tasks.json`
   - **设置页「远程 MCP」区块**：中文风险提示、总开关、端口与 `0.0.0.0` 二次确认开关、Host 白名单、多 AI 令牌管理卡片、动作权限与无头运行开关、带来源筛选的最近调用日志面板
 
 ### 修复

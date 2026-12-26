@@ -498,6 +498,7 @@ proxies:
                 page.locator(".ws-subtab[data-ws-tab='proxy']").click()
                 page.wait_for_selector("#wsViewProxy:not([hidden])", timeout=5000)
                 page.wait_for_selector(".ws-pool-card", timeout=5000)
+                page.wait_for_selector(".ws-node-chip", timeout=5000)
                 assert "CC池" in page.locator("#wsPoolList").inner_text()
                 assert page.locator(".ws-node-chip").count() == 2
                 assert page.locator(".ws-bind-row").count() >= 2
@@ -579,6 +580,10 @@ def test_settings_tabs_remote_mcp_tokens_and_clone_local_ui():
                 page.locator("#remoteMcpCreateTokenBtn").click()
                 page.wait_for_selector(".remote-mcp-token-name", timeout=5000)
                 assert "UI测试Agent" in page.locator(".remote-mcp-token-name").first.inner_text()
+
+                # 3. Settings modal: switch to Scheduled Tasks tab
+                page.locator('.settings-tab[data-settings-tab="tasks"]').click()
+                page.wait_for_selector("#taskCreateBtn", state="visible", timeout=5000)
 
                 assert errors == [], f"JS errors: {errors}"
                 browser.close()

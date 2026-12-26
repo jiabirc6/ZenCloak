@@ -90,6 +90,17 @@
     </aside>
 
     <main class="main">
+      <div id="takeoverBanner" class="takeover-banner" role="alert" hidden>
+        <div class="takeover-banner-text">
+          <strong id="takeoverBannerTitle">AI 请求人工接管</strong>
+          <span id="takeoverBannerDesc"></span>
+        </div>
+        <div class="takeover-banner-actions">
+          <button id="takeoverLocateBtn" class="btn" type="button">定位窗口</button>
+          <button id="takeoverHeadedBtn" class="btn primary" type="button">有头重启接管</button>
+          <button id="takeoverDismissBtn" class="btn" type="button">已处理</button>
+        </div>
+      </div>
       <header class="toolbar">
         <div class="title-block">
           <h1 id="profileTitle">未选择档案</h1>
@@ -722,6 +733,7 @@
           <div class="settings-tabs" role="tablist" aria-label="设置分类">
             <button class="settings-tab active" type="button" data-settings-tab="appearance" role="tab" aria-selected="true">外观与风格</button>
             <button class="settings-tab" type="button" data-settings-tab="remote-mcp" role="tab" aria-selected="false">远程 MCP</button>
+            <button class="settings-tab" type="button" data-settings-tab="tasks" role="tab" aria-selected="false">定时任务</button>
           </div>
         </div>
         <button id="settingsCloseBtn" class="btn" type="button"><i data-lucide="x"></i>关闭</button>
@@ -852,6 +864,72 @@
               </div>
               <div id="remoteMcpLogList" class="remote-mcp-logs">
                 <div class="modal-hint">暂无远程调用记录</div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div class="settings-pane" data-settings-pane="tasks">
+          <section class="settings-section" id="scheduledTasksSection">
+            <div class="remote-mcp-head">
+              <h3 class="settings-title">轻量定时任务（Mini-RPA）</h3>
+              <button id="taskRefreshBtn" class="btn" type="button">刷新</button>
+            </div>
+            <p class="modal-hint">按固定间隔自动唤醒指定指纹档案，打开目标网址并顺序执行操作步骤（复用 <code>act_page</code> 动作格式）。</p>
+
+            <div class="setting-card">
+              <div class="setting-card-title">新建定时任务</div>
+              <div class="remote-mcp-row">
+                <label class="remote-mcp-field">
+                  <span>任务名称</span>
+                  <input id="taskNewName" type="text" maxlength="60" placeholder="例如：每日签到 / 定时保活">
+                </label>
+                <label class="remote-mcp-field">
+                  <span>执行档案</span>
+                  <select id="taskNewProfile"></select>
+                </label>
+              </div>
+              <div class="remote-mcp-row">
+                <label class="remote-mcp-field">
+                  <span>目标网址（可选）</span>
+                  <input id="taskNewUrl" type="url" placeholder="https://example.com">
+                </label>
+                <label class="remote-mcp-field">
+                  <span>执行间隔（分钟，5-10080）</span>
+                  <input id="taskNewInterval" type="number" min="5" max="10080" value="60">
+                </label>
+              </div>
+              <label class="remote-mcp-field">
+                <span>动作步骤 JSON 数组（可选，支持 click / fill / press / wait）</span>
+                <textarea id="taskNewSteps" rows="3" placeholder='[{"action":"wait","ms":2000},{"action":"click","selector":"button.checkin"}]'></textarea>
+              </label>
+              <div class="setting-row">
+                <div class="setting-row-text">
+                  <span class="setting-row-label">无头模式执行</span>
+                  <span class="setting-row-desc">后台运行不弹窗</span>
+                </div>
+                <label class="toggle">
+                  <input id="taskNewHeadless" type="checkbox" checked>
+                </label>
+              </div>
+              <div class="setting-row">
+                <div class="setting-row-text">
+                  <span class="setting-row-label">完成后自动停止档案</span>
+                  <span class="setting-row-desc">仅当任务自己新启动档案时自动关闭，释放内存</span>
+                </div>
+                <label class="toggle">
+                  <input id="taskNewAutoStop" type="checkbox" checked>
+                </label>
+              </div>
+              <div class="remote-mcp-actions">
+                <button id="taskCreateBtn" class="btn primary" type="button">创建定时任务</button>
+              </div>
+            </div>
+
+            <div class="setting-card">
+              <div class="setting-card-title">已配置任务</div>
+              <div id="taskList" class="remote-mcp-token-list">
+                <div class="modal-hint">暂无定时任务</div>
               </div>
             </div>
           </section>
