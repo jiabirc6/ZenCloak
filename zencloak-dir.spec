@@ -19,6 +19,13 @@ for package in ("webview", "playwright", "cloakbrowser"):
     binaries += package_binaries
     hiddenimports += package_hidden
 
+mcp_datas, mcp_binaries, mcp_hidden = collect_all(
+    "mcp", filter_submodules=lambda name: not name.startswith("mcp.cli")
+)
+datas += mcp_datas
+binaries += mcp_binaries
+hiddenimports += mcp_hidden
+
 a = Analysis(
     [str(project_root / "src" / "zencloak" / "app.py")],
     pathex=[str(project_root / "src")],
