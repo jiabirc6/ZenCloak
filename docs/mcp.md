@@ -85,3 +85,65 @@ CloakBrowser 指纹浏览器窗口
 - token 每次启动随机生成，只写入本机用户目录，MCP 进程与本机 API 通信。
 - MCP 服务器没有任何网络监听；它只作为客户端去连 ZenCloak 的本地 API。
 - AI 助手能做的事 = 上述工具能做的事，不会获得文件系统或 shell 权限。
+
+---
+
+## 远程 MCP（Streamable HTTP）
+
+除本机 stdio 模式外，ZenCloak 还支持可选的 **远程 MCP（Streamable HTTP）** 入口，方便云端 AI 连接器通过你自己的加密隧道远程操控指纹档案。
+
+### 架构与隔离
+
+- **默认关闭**：未开启时不监听端口，`/mcp` 返回 `404`。
+- **独立监听端口**：在设置页开启后，ZenCloak 按需启动独立轻量监听器（默认 `127.0.0.1:18923`，可在设置页修改），**仅挂载 `/mcp` 路径**，不暴露 `/api/*` 管理接口或桌面 UI。
+- **与本地 stdio 完全独立**：远程令牌独立生成与吊销，不与 `~/.zencloak/runtime/api.json` 共用；本地 stdio MCP 不受任何影响。
+- **截图行为差异**：远程模式下 `screenshot_page` 直接返回 PNG 图片的 base64 内容（MCP `ImageContent`），云端 AI 无需访问本机文件系统即可查看截图；本地 stdio 模式仍返回本地 PNG 路径。
+
+### 开启方法
+
+1. 打开 ZenCloak 桌面端，点击左下角 **「设置」** → 滚动到 **「远程 MCP（Streamable HTTP）」** 区块。
+2. 在 **「独立访问令牌」** 中输入 AI 名称（如 `Muse`、`Claude`、`OpenClaw`）并点击 **「新增令牌」**，为每个 AI 生成独立 32 字节随机令牌（本机 DPAPI 加密保存，界面不明文展示，点击「复制」后填入对应 AI 的保险库/连接器；支持独立刷新、改名、吊销）。
+3. 在 **「允许的隧道域名（Host 头白名单）」** 填入你的隧道访问域名（例如 `mcp.example.com`，每行一个；默认仅放行 `127.0.0.1` / `localhost` / `::1`）。
+4. 勾选 **「开启远程 MCP 入口」** 并点击 **「保存远程 MCP 设置」**，确认状态变为 **「监听中」**（如 `http://127.0.0.1:18923/mcp`）。
+5. 按需开启高级选项（均默认关闭）：
+   - **「允许页面交互动作（`act_page`）」**：允许远程 AI 执行点击/填表/按键；
+   - **「远程启动时后台无头运行」**：远程启动档案时不弹出浏览器窗口、不打扰日常工作（仅影响远程启动的新会话）。
+
+### 隧道暴露示例
+
+#### 方式一：Cloudflare Tunnel（推荐）
+
+在 `cloudflared` 配置中将自定义域名指向本机独立 MCP 端口（**不要**指向主应用端口）：
+
+```yaml
+ingress:
+  - hostname: <你的隧道域名>
+    path: /mcp
+    service: http://127.0.0.1:18923
+  - service: http_status:404
+```
+
+> 记得把 `<你的隧道域名>` 填入 ZenCloak 设置页的 **Host 头白名单**，否则会被防 DNS Rebinding 机制以 `421` 拦截。
+
+#### 方式二：Tailscale Serve / Funnel
+
+```bash
+# 仅在 Tailnet 内暴露
+tailscale serve --bg --https=443 --set-path=/mcp http://127.0.0.1:18923/mcp
+```
+
+同样需将对应的 `*.ts.net` 域名加入 ZenCloak 设置页的 **Host 头白名单**。
+
+### 云端连接器配置格式
+
+- **传输协议**：MCP Streamable HTTP
+- **端点 URL**：`https://<你的隧道域名>/mcp`
+- **认证请求头**：`Authorization: Bearer <你在设置页生成的远程令牌>`
+
+### 远程安全注意事项
+
+- **开启后，持有令牌的人可远程操控你的浏览器档案**；令牌只存本机配置（Windows DPAPI 加密），绝不写入仓库、日志或加密备份，请通过保险库妥善保管，切勿发在聊天记录中。
+- **默认只绑 `127.0.0.1`**：严禁无保护直接暴露到公网；仅在明确了解风险并二次确认后才可勾选 `0.0.0.0`。
+- **权限分级**：默认仅开放只读与会话基础类工具（`list_profiles`、`list_sessions`、`list_pages`、`read_page`、`screenshot_page`、`snapshot_page`、`fingerprint_health_check`、`check_consistency`、`launch_session`、`stop_session`、`open_url`）；`act_page` 默认禁用。
+- **限流、超时与审计**：内置「令牌 + 来源 IP」与「令牌全局」双维度每分钟 60 次限流（超限返回 `429`）、单次工具调用 120 秒超时保护；每次调用写入 `~/.zencloak/logs/remote_mcp_audit.jsonl`（仅记录时间、工具名、档案名、结果与耗时，不记录令牌和页面正文）。
+- **随时熔断**：如怀疑令牌泄露，在设置页点击 **「吊销令牌」** 或关闭总开关即可立即生效。

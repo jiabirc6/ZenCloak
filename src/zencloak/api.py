@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 import time
 import urllib.request
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -38,6 +39,7 @@ from zencloak.core.mihomo import MihomoError, ProxyManager
 from zencloak.core.models import normalize_start_url
 from zencloak.core.profiles import ProfileStore
 from zencloak.core.proxy_uri import validate_rotation_url
+from zencloak.core.remote_mcp import RemoteMcpRuntime
 from zencloak.core.sessions import SessionError, SessionManager
 from zencloak.core.shutdown import spawn_hard_exit
 from zencloak.core.window import collect_profile_memory
@@ -61,8 +63,22 @@ def create_app(
     api_token: str | None = None,
     proxy_manager: ProxyManager | None = None,
     workspace_manager: WorkspaceManager | None = None,
+    manage_remote_listener: bool = False,
 ) -> FastAPI:
-    app = FastAPI(title="ZenCloak", version=__version__)
+    remote_mcp_holder: list[RemoteMcpRuntime] = []
+
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI):
+        if remote_mcp_holder:
+            async with remote_mcp_holder[0].lifespan():
+                try:
+                    yield
+                finally:
+                    remote_mcp_holder[0].stop_listener()
+        else:
+            yield
+
+    app = FastAPI(title="ZenCloak", version=__version__, lifespan=_lifespan)
     workspace_store = WorkspaceStore(store.data_dir)
     ws_manager = workspace_manager or WorkspaceManager(
         data_root=store.data_dir,
@@ -570,9 +586,11 @@ def create_app(
         ]
 
     @app.post("/api/sessions/{profile_id}/launch")
-    def launch_session(profile_id: str) -> dict:
+    def launch_session(profile_id: str, headless: bool = False) -> dict:
         profile = profile_or_404(profile_id)
         try:
+            if headless:
+                return sessions.launch(profile, headless=True)
             return sessions.launch(profile)
         except SessionError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -1235,6 +1253,176 @@ def create_app(
                 pass
         spawn_hard_exit(sessions=sessions, proxy_manager=proxy_manager)
         return {"ok": True}
+
+    def _resolve_profile_name(profile_id: str | None) -> str | None:
+        if not profile_id:
+            return None
+        try:
+            profile = store.get_profile(profile_id)
+        except ValueError:
+            return None
+        return profile.get("name") if isinstance(profile, dict) else None
+
+    remote_mcp = RemoteMcpRuntime(
+        data_dir=store.data_dir,
+        handlers={
+            "list_profiles": list_profiles,
+            "list_sessions": list_sessions,
+            "launch_session": launch_session,
+            "stop_session": stop_session,
+            "open_url": open_session_url,
+            "list_pages": session_pages,
+            "read_page": session_page_content,
+            "screenshot_page": session_page_screenshot,
+            "snapshot_page": session_page_snapshot,
+            "act_page": session_page_act,
+            "fingerprint_health_check": session_health_check,
+            "check_consistency": session_consistency,
+        },
+        resolve_profile_name=_resolve_profile_name,
+    )
+    remote_mcp_holder.append(remote_mcp)
+    app.state.remote_mcp = remote_mcp
+
+    @app.get("/api/remote-mcp/settings")
+    def get_remote_mcp_settings() -> dict:
+        return {
+            **remote_mcp.store.get_settings(),
+            "listener": remote_mcp.listener_status(),
+            "log_path": str(remote_mcp.audit.log_path),
+        }
+
+    @app.put("/api/remote-mcp/settings")
+    def update_remote_mcp_settings(payload: dict[str, Any]) -> dict:
+        try:
+            updated = remote_mcp.store.update_settings(
+                enabled=payload["enabled"] if "enabled" in payload else None,
+                host=payload["host"] if "host" in payload else None,
+                port=payload["port"] if "port" in payload else None,
+                allow_actions=(
+                    payload["allow_actions"] if "allow_actions" in payload else None
+                ),
+                headless_launch=(
+                    payload["headless_launch"]
+                    if "headless_launch" in payload
+                    else None
+                ),
+                allowed_hosts=(
+                    payload["allowed_hosts"] if "allowed_hosts" in payload else None
+                ),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        listener = (
+            remote_mcp.reconcile_listener()
+            if manage_remote_listener
+            else remote_mcp.listener_status()
+        )
+        return {
+            **updated,
+            "listener": listener,
+            "log_path": str(remote_mcp.audit.log_path),
+        }
+
+    def _remote_mcp_payload(settings: dict[str, Any] | None = None) -> dict:
+        base = settings if settings is not None else remote_mcp.store.get_settings()
+        return {
+            **base,
+            "listener": remote_mcp.listener_status(),
+            "log_path": str(remote_mcp.audit.log_path),
+        }
+
+    @app.post("/api/remote-mcp/tokens")
+    def create_remote_mcp_token(payload: dict[str, Any] | None = None) -> dict:
+        name = (payload or {}).get("name")
+        token, meta, settings = remote_mcp.store.create_token(name=name)
+        return {
+            "token": token,
+            "token_meta": meta,
+            "settings": _remote_mcp_payload(settings),
+        }
+
+    @app.patch("/api/remote-mcp/tokens/{token_id}")
+    def rename_remote_mcp_token(token_id: str, payload: dict[str, Any]) -> dict:
+        try:
+            settings = remote_mcp.store.rename_token(
+                token_id, str(payload.get("name") or "")
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="令牌不存在") from exc
+        return _remote_mcp_payload(settings)
+
+    @app.post("/api/remote-mcp/tokens/{token_id}/rotate")
+    def rotate_remote_mcp_token(token_id: str) -> dict:
+        try:
+            token, meta, settings = remote_mcp.store.rotate_token(token_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="令牌不存在") from exc
+        return {
+            "token": token,
+            "token_meta": meta,
+            "settings": _remote_mcp_payload(settings),
+        }
+
+    @app.post("/api/remote-mcp/tokens/{token_id}/copy")
+    def copy_remote_mcp_token_by_id(token_id: str) -> dict:
+        token = remote_mcp.store.get_token(token_id)
+        if not token:
+            raise HTTPException(status_code=404, detail="令牌不存在")
+        return {"token": token}
+
+    @app.delete("/api/remote-mcp/tokens/{token_id}")
+    def delete_remote_mcp_token(token_id: str) -> dict:
+        try:
+            settings = remote_mcp.store.delete_token(token_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="令牌不存在") from exc
+        return _remote_mcp_payload(settings)
+
+    @app.post("/api/remote-mcp/token/generate")
+    def generate_remote_mcp_token() -> dict:
+        token, settings = remote_mcp.store.generate_token()
+        return {
+            "token": token,
+            "settings": _remote_mcp_payload(settings),
+        }
+
+    @app.post("/api/remote-mcp/token/copy")
+    def copy_remote_mcp_token() -> dict:
+        token = remote_mcp.store.get_token()
+        if not token:
+            raise HTTPException(status_code=404, detail="尚未生成远程访问令牌")
+        return {"token": token}
+
+    @app.post("/api/remote-mcp/token/revoke")
+    def revoke_remote_mcp_token() -> dict:
+        settings = remote_mcp.store.revoke_token()
+        return _remote_mcp_payload(settings)
+
+    @app.get("/api/remote-mcp/logs")
+    def list_remote_mcp_logs(limit: int = 50) -> dict:
+        return {
+            "entries": remote_mcp.audit.read_recent(limit=limit),
+            "log_path": str(remote_mcp.audit.log_path),
+        }
+
+    @app.post("/api/remote-mcp/logs/open")
+    def open_remote_mcp_logs() -> dict:
+        log_dir = remote_mcp.audit.log_path.parent
+        log_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            os.startfile(str(log_dir))
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        return {"ok": True, "path": str(log_dir)}
+
+    app.add_route(
+        "/mcp",
+        remote_mcp.create_gated_asgi(),
+        methods=["GET", "POST", "DELETE", "OPTIONS"],
+    )
 
     if (UI_DIR / "index.html").exists():
         app.mount("/", StaticFiles(directory=UI_DIR, html=True), name="ui")

@@ -704,6 +704,85 @@
           </div>
           <p class="modal-hint">液态玻璃采用半透明磨砂、顶部高光与 iOS 分段控件风格。</p>
         </section>
+        <section class="settings-section remote-mcp-section" id="remoteMcpSection">
+          <div class="remote-mcp-head">
+            <h3 class="settings-title">远程 MCP（Streamable HTTP）</h3>
+            <span id="remoteMcpBadge" class="remote-mcp-badge">未开启</span>
+          </div>
+          <div class="remote-mcp-warning" role="alert">
+            开启后，持有令牌的人可远程操控你的浏览器档案。默认仅监听 127.0.0.1，请通过你自己的隧道（Cloudflare Tunnel / Tailscale / ZeroTier）安全暴露。
+          </div>
+
+          <label class="remote-mcp-toggle">
+            <input id="remoteMcpEnabled" type="checkbox">
+            <span>开启远程 MCP 入口（独立端口仅暴露 <code>/mcp</code>）</span>
+          </label>
+
+          <div class="remote-mcp-row">
+            <label class="remote-mcp-field">
+              <span>监听端口</span>
+              <input id="remoteMcpPort" type="number" min="1024" max="65535" value="18923">
+            </label>
+            <div class="remote-mcp-field remote-mcp-endpoint-box">
+              <span>当前监听地址</span>
+              <code id="remoteMcpEndpoint">未监听</code>
+            </div>
+          </div>
+
+          <label class="remote-mcp-toggle">
+            <input id="remoteMcpBindAll" type="checkbox">
+            <span>允许绑定 0.0.0.0（高风险：暴露至局域网/公网网卡，需二次确认）</span>
+          </label>
+
+          <label class="remote-mcp-field">
+            <span>允许的隧道域名（Host 头白名单，每行一个，默认放行本机）</span>
+            <textarea id="remoteMcpAllowedHosts" rows="2" placeholder="例如：mcp.example.com"></textarea>
+          </label>
+
+          <div class="remote-mcp-actions">
+            <button id="remoteMcpSaveBtn" class="btn primary" type="button">保存远程 MCP 设置</button>
+          </div>
+
+          <div class="remote-mcp-subblock">
+            <div class="remote-mcp-subtitle">独立访问令牌（每个 AI 一个令牌，DPAPI 加密保存）</div>
+            <div class="remote-mcp-token-add">
+              <input id="remoteMcpNewTokenName" type="text" maxlength="40" placeholder="输入 AI 名称（如 Muse-噜噜、Claude、ChatGPT）">
+              <button id="remoteMcpCreateTokenBtn" class="btn primary" type="button">新增令牌</button>
+            </div>
+            <div id="remoteMcpTokenList" class="remote-mcp-token-list">
+              <div class="modal-hint">尚未生成令牌（远程请求将被全部拒绝）</div>
+            </div>
+          </div>
+
+          <div class="remote-mcp-subblock">
+            <div class="remote-mcp-subtitle">远程工具权限分级</div>
+            <label class="remote-mcp-toggle">
+              <input id="remoteMcpAllowActions" type="checkbox">
+              <span>允许页面交互动作（<code>act_page</code>：点击/填表/按键）</span>
+            </label>
+            <label class="remote-mcp-toggle">
+              <input id="remoteMcpHeadlessLaunch" type="checkbox">
+              <span>远程启动时后台无头运行（不弹出浏览器窗口，不打扰日常工作）</span>
+            </label>
+            <p class="modal-hint">默认仅开放只读与会话基础类工具；后台无头模式仅对远程 MCP 新启动的档案生效，若档案已在桌面打开需重启该档案后生效。</p>
+          </div>
+
+          <div class="remote-mcp-subblock">
+            <div class="remote-mcp-head">
+              <span class="remote-mcp-subtitle">最近调用日志</span>
+              <div class="remote-mcp-actions">
+                <select id="remoteMcpLogFilter" class="remote-mcp-log-filter" aria-label="按来源 AI 筛选">
+                  <option value="">全部 AI</option>
+                </select>
+                <button id="remoteMcpRefreshLogsBtn" class="btn" type="button">刷新</button>
+                <button id="remoteMcpOpenLogsBtn" class="btn" type="button">打开日志目录</button>
+              </div>
+            </div>
+            <div id="remoteMcpLogList" class="remote-mcp-logs">
+              <div class="modal-hint">暂无远程调用记录</div>
+            </div>
+          </div>
+        </section>
       </div>
     </div>
   </div>

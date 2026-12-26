@@ -279,6 +279,7 @@ def main(argv: list[str] | None = None) -> None:
         api_token=api_token,
         proxy_manager=proxy_manager,
         workspace_manager=workspace_manager,
+        manage_remote_listener=True,
     )
     port = args.port or _free_port()
     url = f"http://127.0.0.1:{port}"
@@ -289,6 +290,10 @@ def main(argv: list[str] | None = None) -> None:
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     _wait_until_ready(url)
+    try:
+        app.state.remote_mcp.reconcile_listener()
+    except Exception:
+        pass
     runtime_info = write_runtime_info(args.data_dir, url, api_token)
 
     quitting = threading.Event()
@@ -486,6 +491,10 @@ def main(argv: list[str] | None = None) -> None:
             except Exception:
                 pass
         stop_everything(sessions, proxy_manager, server, wait=True)
+        try:
+            app.state.remote_mcp.stop_listener()
+        except Exception:
+            pass
         try:
             workspace_manager.close()
         except Exception:

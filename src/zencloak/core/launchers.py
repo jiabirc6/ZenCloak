@@ -146,6 +146,7 @@ def _chrome_kwargs(
     executable_path: str | None = None,
     app_url: str | None = None,
     initial_bounds: tuple[int, int, int, int] | None = None,
+    headless: bool = False,
 ) -> dict:
     # Maximize into the real work area: the screen fingerprint (e.g. 1080)
     # disagrees with the actual desktop by the taskbar height, and the
@@ -165,7 +166,7 @@ def _chrome_kwargs(
             _, _, bw, bh = initial_bounds
             args.append("--window-position=-32000,-32000")
             args.append(f"--window-size={max(320, int(bw))},{max(240, int(bh))}")
-    else:
+    elif not headless:
         args.append("--start-maximized")
     if profile.get("user_agent"):
         args.append(f"--user-agent={profile['user_agent']}")
@@ -176,14 +177,20 @@ def _chrome_kwargs(
     proxy = profile.get("proxy")
     kwargs: dict[str, Any] = {
         "user_data_dir": user_data_dir,
-        "headless": False,
+        "headless": bool(headless),
         "args": args,
         "ignore_default_args": ["--enable-automation", "--disable-extensions"],
-        "no_viewport": True,
         "accept_downloads": True,
         "locale": profile["locale"],
         "timezone_id": profile["timezone"],
     }
+    if headless:
+        kwargs["viewport"] = {
+            "width": int(profile.get("screen_width") or 1280),
+            "height": int(profile.get("screen_height") or 800),
+        }
+    else:
+        kwargs["no_viewport"] = True
     if executable_path:
         kwargs["executable_path"] = executable_path
     if proxy_server:
@@ -210,6 +217,7 @@ def launch_chrome(
     ext_dir: str | None = None,
     app_url: str | None = None,
     initial_bounds: tuple[int, int, int, int] | None = None,
+    headless: bool = False,
 ) -> tuple[Any, Callable[[], None]]:
     user_data_dir = str(_profile_dir(data_root, profile))
     chrome_bin = find_system_chrome()
@@ -227,6 +235,7 @@ def launch_chrome(
         executable_path=str(chrome_bin),
         app_url=app_url,
         initial_bounds=initial_bounds,
+        headless=headless,
     )
     pw = sync_playwright().start()
     try:
@@ -245,6 +254,7 @@ def launch_camoufox(
     ext_dir: str | None = None,
     app_url: str | None = None,
     initial_bounds: tuple[int, int, int, int] | None = None,
+    headless: bool = False,
 ) -> tuple[Any, Callable[[], None]]:
     # Note: Camoufox (Firefox) does not support Chromium --app mode or
     # off-screen --window-position; app_url/initial_bounds are accepted for
@@ -258,7 +268,7 @@ def launch_camoufox(
             "python -m camoufox fetch"
         ) from exc
     options: dict[str, Any] = {
-        "headless": False,
+        "headless": bool(headless),
         "persistent_context": True,
         "user_data_dir": str(_profile_dir(data_root, profile)),
         "os": "windows",
@@ -311,11 +321,12 @@ def launch_extra_kernel(
     ext_dir: str | None = None,
     app_url: str | None = None,
     initial_bounds: tuple[int, int, int, int] | None = None,
+    headless: bool = False,
 ) -> tuple[Any, Callable[[], None]]:
     adapter = ADAPTERS.get(kernel)
     if adapter is None:
         raise RuntimeError(f"未知内核：{kernel}")
-    if app_url is not None or initial_bounds is not None:
+    if app_url is not None or initial_bounds is not None or headless:
         return adapter(
             profile,
             data_root,
@@ -324,5 +335,6 @@ def launch_extra_kernel(
             ext_dir,
             app_url=app_url,
             initial_bounds=initial_bounds,
+            headless=headless,
         )
     return adapter(profile, data_root, proxy_server, cdp_port, ext_dir)

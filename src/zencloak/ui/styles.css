@@ -1305,6 +1305,233 @@ textarea {
   color: var(--ink);
 }
 
+/* ===== Settings: Remote MCP ===== */
+.remote-mcp-section {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+
+.remote-mcp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.remote-mcp-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-muted, rgba(127, 127, 127, 0.14));
+  color: var(--ink-muted);
+}
+
+.remote-mcp-badge.is-live {
+  background: rgba(16, 185, 129, 0.16);
+  color: #059669;
+}
+
+.remote-mcp-badge.is-err {
+  background: rgba(239, 68, 68, 0.16);
+  color: #dc2626;
+}
+
+.remote-mcp-warning {
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  color: var(--ink);
+}
+
+.remote-mcp-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.remote-mcp-row {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 10px;
+  align-items: end;
+}
+
+.remote-mcp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.remote-mcp-field input,
+.remote-mcp-field textarea {
+  font: inherit;
+  font-size: 12.5px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.remote-mcp-endpoint-box code {
+  display: block;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface-muted, rgba(127, 127, 127, 0.1));
+  color: var(--ink);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.remote-mcp-subblock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.remote-mcp-subtitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.remote-mcp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.remote-mcp-token-add {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.remote-mcp-token-add input {
+  flex: 1;
+  font: inherit;
+  font-size: 12.5px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.remote-mcp-token-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.remote-mcp-token-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.remote-mcp-token-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.remote-mcp-token-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.remote-mcp-token-meta {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.remote-mcp-token-btns {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.remote-mcp-token-btns .btn {
+  padding: 3px 8px;
+  font-size: 11.5px;
+}
+
+.remote-mcp-log-filter {
+  font: inherit;
+  font-size: 11.5px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.remote-mcp-client-tag {
+  display: inline-block;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  margin-right: 4px;
+  border-radius: 999px;
+  background: rgba(15, 118, 110, 0.14);
+  color: var(--accent, #0f766e);
+}
+
+.remote-mcp-logs {
+  max-height: 150px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+}
+
+.remote-mcp-log-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px solid rgba(127, 127, 127, 0.1);
+}
+
+.remote-mcp-log-item:last-child {
+  border-bottom: none;
+}
+
+.remote-mcp-log-ok {
+  color: #059669;
+  font-weight: 600;
+}
+
+.remote-mcp-log-fail {
+  color: #dc2626;
+  font-weight: 600;
+}
+
 .theme-picker {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

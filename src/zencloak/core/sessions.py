@@ -118,6 +118,7 @@ class SessionManager:
         app_url: str | None = None,
         skip_maximize: bool = False,
         initial_bounds: tuple[int, int, int, int] | None = None,
+        headless: bool = False,
     ) -> dict:
         profile_id = profile["id"]
         with self._lock:
@@ -137,8 +138,10 @@ class SessionManager:
                 "cdp_port": None,
                 "closer": None,
                 "app_url": app_url,
-                "skip_maximize": bool(skip_maximize or app_url),
+                "skip_maximize": bool(skip_maximize or app_url or headless),
                 "initial_bounds": initial_bounds,
+                "headless": bool(headless),
+                "_suppress_new_page_hook": False,
             }
             self._sessions[profile_id] = session
         thread = threading.Thread(
@@ -345,18 +348,21 @@ class SessionManager:
                 write_native_preferences(self._profile_dir(profile), **pref_kwargs)
             closer = None
             skip_maximize = bool(session.get("skip_maximize"))
+            headless = bool(session.get("headless"))
             if kernel == "cloak":
-                launch_kwargs = (
-                    self._build_launch_kwargs(
+                if app_url or headless:
+                    launch_kwargs = self._build_launch_kwargs(
                         profile,
                         proxy_server,
                         cdp_port,
                         app_url=app_url,
                         initial_bounds=initial_bounds,
+                        headless=headless,
                     )
-                    if app_url
-                    else self._build_launch_kwargs(profile, proxy_server, cdp_port)
-                )
+                else:
+                    launch_kwargs = self._build_launch_kwargs(
+                        profile, proxy_server, cdp_port
+                    )
                 context = self._launcher(**launch_kwargs)
             else:
                 # Camoufox is Firefox: MV3 Chromium extensions do not apply.
@@ -367,8 +373,8 @@ class SessionManager:
                     )
                 else:
                     ext_dir = None
-                context, closer = (
-                    launch_extra_kernel(
+                if app_url or headless:
+                    context, closer = launch_extra_kernel(
                         kernel,
                         profile,
                         self.data_root,
@@ -377,12 +383,12 @@ class SessionManager:
                         ext_dir,
                         app_url=app_url,
                         initial_bounds=initial_bounds,
+                        headless=headless,
                     )
-                    if app_url
-                    else launch_extra_kernel(
+                else:
+                    context, closer = launch_extra_kernel(
                         kernel, profile, self.data_root, proxy_server, cdp_port, ext_dir
                     )
-                )
             if profile.get("spoof_voices", True):
                 # The kernel does not patch speechSynthesis; rewrite the OS
                 # SAPI voice list to match the profile locale.
@@ -420,6 +426,8 @@ class SessionManager:
                 new_tab_url = app_url or profile.get("start_url") or "https://www.google.com"
 
                 def _on_new_page(new_page: Any) -> None:
+                    if session.get("_suppress_new_page_hook"):
+                        return
                     if not skip_maximize:
                         if not self._maximize_via_cdp(context, new_page) and kernel == "cloak":
                             threading.Thread(
@@ -475,7 +483,7 @@ class SessionManager:
             except Empty:
                 return
             if item.get("kind") == "probe":
-                item["result"] = self._execute_probe(context)
+                item["result"] = self._execute_probe(context, session)
             elif item.get("kind") == "page_op":
                 item["result"] = self._execute_page_op(context, item)
             else:
@@ -698,6 +706,7 @@ class SessionManager:
         cdp_port: int | None = None,
         app_url: str | None = None,
         initial_bounds: tuple[int, int, int, int] | None = None,
+        headless: bool = False,
     ) -> dict:
         args = [
             f"--fingerprint={profile['seed']}",
@@ -725,7 +734,7 @@ class SessionManager:
                 # the target slot.
                 args.append("--window-position=-32000,-32000")
                 args.append(f"--window-size={max(320, int(bw))},{max(240, int(bh))}")
-        else:
+        elif not headless:
             args.append("--start-maximized")
         if cdp_port:
             args.append(f"--remote-debugging-port={cdp_port}")
@@ -733,14 +742,19 @@ class SessionManager:
             args.append(f"--user-agent={profile['user_agent']}")
         kwargs: dict[str, Any] = {
             "user_data_dir": str(self._profile_dir(profile)),
-            "headless": False,
+            "headless": bool(headless),
             "args": args,
             "timezone": profile["timezone"],
             "humanize": profile["humanize"],
             "human_preset": profile["human_preset"],
             "accept_downloads": True,
         }
-        if app_url:
+        if headless:
+            kwargs["viewport"] = {
+                "width": int(profile.get("screen_width") or 1280),
+                "height": int(profile.get("screen_height") or 800),
+            }
+        elif app_url:
             # CloakBrowser defaults to a fixed viewport when viewport is unset,
             # which clips half the page inside narrower workspace/split slots.
             # Passing None enables no_viewport=True so pages reflow cleanly.
@@ -925,16 +939,44 @@ class SessionManager:
         except Exception:  # noqa: BLE001 - a dead page should not kill session
             return False, None
 
-    def _execute_probe(self, context: Any) -> Any:
+    def _execute_probe(
+        self, context: Any, session: dict[str, Any] | None = None
+    ) -> Any:
+        if session is not None:
+            session["_suppress_new_page_hook"] = True
         try:
             page = context.new_page()
         except Exception as exc:  # noqa: BLE001 - surfaced to run_probe caller
+            if session is not None:
+                session["_suppress_new_page_hook"] = False
             return exc
         try:
-            return page.evaluate(PROBE_JS)
-        except Exception as exc:  # noqa: BLE001 - surfaced to run_probe caller
-            return exc
+            last_exc: Exception | None = None
+            for attempt in range(3):
+                try:
+                    url = getattr(page, "url", "") or ""
+                    if url and url != "about:blank" and hasattr(page, "goto"):
+                        page.goto("about:blank", wait_until="domcontentloaded")
+                    return page.evaluate(PROBE_JS)
+                except Exception as exc:  # noqa: BLE001 - retry transient nav races
+                    last_exc = exc
+                    msg = str(exc).lower()
+                    is_nav_race = (
+                        "execution context was destroyed" in msg
+                        or "most likely because of a navigation" in msg
+                    )
+                    if not is_nav_race or attempt == 2:
+                        return exc
+                    time.sleep(1.0)
+                    if hasattr(page, "goto"):
+                        try:
+                            page.goto("about:blank", wait_until="domcontentloaded")
+                        except Exception:  # noqa: BLE001
+                            pass
+            return last_exc
         finally:
+            if session is not None:
+                session["_suppress_new_page_hook"] = False
             try:
                 page.close()
             except Exception:  # noqa: BLE001 - page may already be gone
