@@ -369,7 +369,7 @@
   const BRAND_LOGOS = {
     // Muse (Meta): signature flowing cobalt-blue ribbon M
     muse: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="M3.4 17.6C4.1 13.5 5.4 7.8 6.9 6.6c1.1-.9 1.7.7 1.8 2.6.1 1.7.2 3.3.6 3.5.5.2 1.8-3.8 3.2-5.6 1-.1.3 1.9.1 2.2 1.8.2 1.5.4 3.4 1 3.5.7.2 2.4-4.2 3.5-5.6.9-1.1 1.7-.4 1.6 1.5-.1 2.3-.5 6-.4 8.2" stroke="#1877F2" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M3.4 17.6C4.2 13.2 5.4 7.6 6.8 6.8c1.2-.7 1.8 1.2 1.9 3.6.1 2 .3 3.4.9 3.4.7 0 1.9-3.6 3.1-5.8.9-1.6 1.9-1.4 2.1.6.2 1.9.4 3.8 1 3.8.7 0 2.1-3.5 3.3-5.4.8-1.3 1.7-.8 1.8 1 .1 2.2-.1 6.2-.2 9.6" stroke="#1877F2" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round"/>
     </svg>`,
     // OpenAI ChatGPT: 6-petal interlocking blossom
     chatgpt: `<svg viewBox="0 0 24 24" fill="#10A37F" aria-hidden="true">

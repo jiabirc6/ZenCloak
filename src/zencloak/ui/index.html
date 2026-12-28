@@ -30,6 +30,7 @@
   <script src="file-mode.js" defer></script>
   <script src="url-opener.js" defer></script>
   <script src="workspace.js" defer></script>
+  <script src="motion.js" defer></script>
 </head>
 <body>
   <div class="app">
@@ -104,11 +105,15 @@
         </div>
       </div>
       <header class="toolbar">
-        <div class="title-block">
-          <h1 id="profileTitle">未选择档案</h1>
-          <div class="status-row">
-            <span id="statusBadge" class="badge stopped">已停止</span>
-            <span id="statusTime"></span>
+        <div class="title-block zc-identity-head">
+          <div id="zcProfileAvatar" class="zc-profile-avatar" aria-hidden="true">Z</div>
+          <div class="zc-identity-text">
+            <h1 id="profileTitle">未选择档案</h1>
+            <div class="status-row">
+              <span id="statusBadge" class="badge stopped">已停止</span>
+              <span id="statusTime"></span>
+              <span id="zcMetaChips" class="zc-meta-chips" aria-label="档案摘要"></span>
+            </div>
           </div>
         </div>
         <div class="toolbar-actions">
@@ -159,78 +164,147 @@
           <button class="tab" data-tab="behavior" role="tab" aria-selected="false">行为</button>
         </div>
         <form id="profileForm" class="form">
-          <div class="view active" data-view="basic">
-            <div class="field">
-              <label for="name">档案名称</label>
-              <input id="name" type="text" maxlength="32" required>
-            </div>
-            <div class="field">
-              <label>识别色</label>
-              <div id="colorPicker" class="colors"></div>
-            </div>
-            <div class="field full">
-              <label for="startUrl">起始页</label>
-              <input id="startUrl" type="url" placeholder="https://">
-            </div>
-            <div class="field full">
-              <label for="notes">备注</label>
-              <textarea id="notes"></textarea>
-            </div>
-            <div class="field full">
-              <label for="tags">标签（用逗号分隔，用于分组和筛选）</label>
-              <input id="tags" type="text" placeholder="例如：美国, 广告, 主力">
-            </div>
-            <div class="field">
-              <label for="accountStatus">账号状态</label>
-              <select id="accountStatus">
-                <option value="">未标注</option>
-                <option value="normal">正常</option>
-                <option value="verify">待验证</option>
-                <option value="limited">受限 / 限流</option>
-                <option value="banned">已封禁</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="totpSecretInput">2FA 密钥（TOTP · DPAPI 加密）</label>
-              <input id="totpSecretInput" type="password" autocomplete="off" placeholder="输入 Base32 密钥或 otpauth:// 链接">
-            </div>
-            <div id="totpLiveBox" class="field full totp-live-box" hidden>
-              <div class="totp-live-left">
-                <span class="muted">当前 2FA 验证码</span>
-                <code id="totpCodeValue" class="totp-code">--- ---</code>
-                <span id="totpCountdown" class="totp-countdown">30s</span>
+          <div class="view active zc-bento-grid" data-view="basic">
+            <div class="field full setting-card zc-bento">
+              <div class="zc-bento-head">
+                <span class="zc-bento-icon"><i data-lucide="id-card"></i></span>
+                <div class="zc-bento-title-wrap">
+                  <span class="setting-card-title">身份与入口</span>
+                  <span class="zc-bento-sub">定义档案名称、视觉识别色与启动默认页</span>
+                </div>
               </div>
-              <div class="inline-row">
-                <button id="totpCopyBtn" class="btn primary" type="button">复制验证码</button>
-                <button id="totpClearBtn" class="btn danger" type="button">清除密钥</button>
+              <div class="field-row-2">
+                <div class="field">
+                  <label for="name">档案名称</label>
+                  <input id="name" type="text" maxlength="32" required>
+                </div>
+                <div class="field">
+                  <label>识别色</label>
+                  <div id="colorPicker" class="colors"></div>
+                </div>
+              </div>
+              <div class="field full">
+                <label for="startUrl">起始页</label>
+                <input id="startUrl" type="url" placeholder="https://">
+              </div>
+              <div class="field full">
+                <label for="notes">备注</label>
+                <textarea id="notes" placeholder="记录账号用途、归属地区、养号节奏等…"></textarea>
+              </div>
+            </div>
+
+            <div class="field full setting-card zc-bento">
+              <div class="zc-bento-head">
+                <span class="zc-bento-icon is-amber"><i data-lucide="shield-check"></i></span>
+                <div class="zc-bento-title-wrap">
+                  <span class="setting-card-title">标签、状态与 2FA 安全</span>
+                  <span class="zc-bento-sub">快速分组筛选，密钥经 Windows DPAPI 加密存盘</span>
+                </div>
+              </div>
+              <div class="field full">
+                <label for="tags">标签（用逗号分隔，用于分组和筛选）</label>
+                <input id="tags" type="text" placeholder="例如：美国, 广告, 主力">
+              </div>
+              <div class="field-row-2">
+                <div class="field">
+                  <label for="accountStatus">账号状态</label>
+                  <select id="accountStatus">
+                    <option value="">未标注</option>
+                    <option value="normal">正常</option>
+                    <option value="verify">待验证</option>
+                    <option value="limited">受限 / 限流</option>
+                    <option value="banned">已封禁</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="totpSecretInput">2FA 密钥（TOTP · DPAPI 加密）</label>
+                  <input id="totpSecretInput" type="password" autocomplete="off" placeholder="输入 Base32 密钥或 otpauth:// 链接">
+                </div>
+              </div>
+              <div id="totpLiveBox" class="field full totp-live-box" hidden>
+                <div class="totp-live-left">
+                  <div class="totp-ring-wrap" aria-hidden="true">
+                    <svg class="totp-ring" viewBox="0 0 36 36">
+                      <circle class="totp-ring-track" cx="18" cy="18" r="15"></circle>
+                      <circle id="totpRingArc" class="totp-ring-arc" cx="18" cy="18" r="15" stroke-dasharray="94.25" stroke-dashoffset="0"></circle>
+                    </svg>
+                    <span id="totpCountdown" class="totp-countdown">30s</span>
+                  </div>
+                  <div class="totp-code-group">
+                    <span class="muted">动态 2FA 验证码</span>
+                    <code id="totpCodeValue" class="totp-code">--- ---</code>
+                  </div>
+                </div>
+                <div class="inline-row">
+                  <button id="totpCopyBtn" class="btn primary" type="button">复制验证码</button>
+                  <button id="totpClearBtn" class="btn danger" type="button">清除密钥</button>
+                </div>
+                <div class="totp-progress" aria-hidden="true"><div id="totpProgressFill" class="totp-progress-fill"></div></div>
               </div>
             </div>
           </div>
 
-          <div class="view" data-view="fingerprint">
-            <div class="field">
-              <label for="kernel">浏览器内核</label>
-              <select id="kernel">
-                <option value="cloak">CloakBrowser（默认 · Chromium stealth）</option>
-                <option value="camoufox">Camoufox（实验性 · Firefox stealth）</option>
-                <option value="chrome">Google Chrome（官方正式版）</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="seed">指纹种子</label>
-              <div class="inline-row">
-                <input id="seed" type="number" min="10000" max="99999" step="1">
-                <button id="seedRandomBtn" class="btn" type="button" title="随机生成新指纹种子">
-                  <i data-lucide="dices"></i>
-                </button>
-                <button id="cloneLocalFpBtn" class="btn" type="button" title="克隆本机真实屏幕/CPU/内存/语言参数">
-                  <i data-lucide="cpu"></i>克隆本机
-                </button>
+          <div class="view zc-bento-grid" data-view="fingerprint">
+            <div id="zcDeviceCard" class="field full zc-device-card" aria-label="虚拟设备画像预览">
+              <div class="zc-device-top">
+                <div class="zc-device-badge">
+                  <i data-lucide="monitor-smartphone"></i>
+                  <span id="zcDevKernel">CloakBrowser</span>
+                </div>
+                <div class="zc-device-seed">SEED <strong id="zcDevSeed">-----</strong></div>
+              </div>
+              <div class="zc-device-specs">
+                <div class="zc-spec"><span>屏幕分辨率</span><strong id="zcDevScreen">1920 × 1080</strong></div>
+                <div class="zc-spec"><span>处理器</span><strong id="zcDevCpu">8 核</strong></div>
+                <div class="zc-spec"><span>设备内存</span><strong id="zcDevMem">16 GB</strong></div>
+                <div class="zc-spec"><span>区域 / 时区</span><strong id="zcDevRegion">zh-CN · Asia/Shanghai</strong></div>
               </div>
             </div>
-            <div class="field">
-              <label for="timezone">时区</label>
-              <select id="timezone">
+
+            <div class="field full setting-card zc-bento">
+              <div class="zc-bento-head">
+                <span class="zc-bento-icon"><i data-lucide="cpu"></i></span>
+                <div class="zc-bento-title-wrap">
+                  <span class="setting-card-title">内核与指纹种子</span>
+                  <span class="zc-bento-sub">支持一键掷骰随机化，或克隆本机真实硬件参数</span>
+                </div>
+              </div>
+              <div class="field-row-2">
+                <div class="field">
+                  <label for="kernel">浏览器内核</label>
+                  <select id="kernel">
+                    <option value="cloak">CloakBrowser（默认 · Chromium stealth）</option>
+                    <option value="camoufox">Camoufox（实验性 · Firefox stealth）</option>
+                    <option value="chrome">Google Chrome（官方正式版）</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="seed">指纹种子</label>
+                  <div class="inline-row">
+                    <input id="seed" type="number" min="10000" max="99999" step="1">
+                    <button id="seedRandomBtn" class="btn" type="button" title="随机生成新指纹种子">
+                      <i data-lucide="dices"></i>
+                    </button>
+                    <button id="cloneLocalFpBtn" class="btn" type="button" title="克隆本机真实屏幕/CPU/内存/语言参数">
+                      <i data-lucide="cpu"></i>克隆本机
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="field full setting-card zc-bento">
+              <div class="zc-bento-head">
+                <span class="zc-bento-icon is-sky"><i data-lucide="globe"></i></span>
+                <div class="zc-bento-title-wrap">
+                  <span class="setting-card-title">区域与硬件画像</span>
+                  <span class="zc-bento-sub">保持时区、语言与代理出口国家一致以降低风控风险</span>
+                </div>
+              </div>
+              <div class="field-row-2">
+                <div class="field">
+                  <label for="timezone">时区</label>
+                  <select id="timezone">
                 <optgroup label="亚洲">
                   <option value="Asia/Shanghai">Asia/Shanghai（中国大陆）</option>
                   <option value="Asia/Taipei">Asia/Taipei（中国台湾）</option>
@@ -354,41 +428,43 @@
                   <option value="he-IL">he-IL（希伯来语）</option>
                 </optgroup>
               </select>
-            </div>
-            <div class="field full field-row-3">
-              <div class="field">
-                <label for="screen">屏幕</label>
-                <select id="screen">
-                  <option value="1366x768">1366 x 768</option>
-                  <option value="1440x900">1440 x 900</option>
-                  <option value="1536x864">1536 x 864</option>
-                  <option value="1920x1080">1920 x 1080</option>
-                  <option value="2560x1440">2560 x 1440</option>
-                </select>
+                </div>
               </div>
-              <div class="field">
-                <label for="hardwareConcurrency">CPU 核数</label>
-                <select id="hardwareConcurrency">
-                  <option value="2">2 核</option>
-                  <option value="4">4 核</option>
-                  <option value="8">8 核</option>
-                  <option value="12">12 核</option>
-                  <option value="16">16 核</option>
-                </select>
+              <div class="field full field-row-3">
+                <div class="field">
+                  <label for="screen">屏幕</label>
+                  <select id="screen">
+                    <option value="1366x768">1366 x 768</option>
+                    <option value="1440x900">1440 x 900</option>
+                    <option value="1536x864">1536 x 864</option>
+                    <option value="1920x1080">1920 x 1080</option>
+                    <option value="2560x1440">2560 x 1440</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="hardwareConcurrency">CPU 核数</label>
+                  <select id="hardwareConcurrency">
+                    <option value="2">2 核</option>
+                    <option value="4">4 核</option>
+                    <option value="8">8 核</option>
+                    <option value="12">12 核</option>
+                    <option value="16">16 核</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="deviceMemory">设备内存</label>
+                  <select id="deviceMemory">
+                    <option value="4">4 GB</option>
+                    <option value="8">8 GB</option>
+                    <option value="16">16 GB</option>
+                    <option value="32">32 GB</option>
+                  </select>
+                </div>
               </div>
-              <div class="field">
-                <label for="deviceMemory">设备内存</label>
-                <select id="deviceMemory">
-                  <option value="4">4 GB</option>
-                  <option value="8">8 GB</option>
-                  <option value="16">16 GB</option>
-                  <option value="32">32 GB</option>
-                </select>
+              <div class="field full">
+                <label for="userAgent">User-Agent</label>
+                <input id="userAgent" type="text" placeholder="留空使用默认">
               </div>
-            </div>
-            <div class="field full">
-              <label for="userAgent">User-Agent</label>
-              <input id="userAgent" type="text" placeholder="留空使用默认">
             </div>
           </div>
 
@@ -653,12 +729,24 @@
         </form>
       </section>
 
-      <section class="detect-wrap">
+      <section class="detect-wrap zc-detect-dock">
         <div class="detect-bar">
-          <button class="detect-btn" data-url="https://browserscan.net/bot-detection" title="BrowserScan"><i data-lucide="scan"></i><span>BrowserScan</span></button>
-          <button class="detect-btn" data-url="https://demo.fingerprint.com/playground" title="FingerprintJS"><i data-lucide="fingerprint"></i><span>FingerprintJS</span></button>
-          <button class="detect-btn" data-url="https://browserleaks.com/canvas" title="BrowserLeaks"><i data-lucide="paintbrush"></i><span>BrowserLeaks</span></button>
-          <button class="detect-btn" data-url="https://bot.incolumitas.com" title="Incolumitas"><i data-lucide="shield"></i><span>Incolumitas</span></button>
+          <button class="detect-btn zc-check-card" data-url="https://browserscan.net/bot-detection" title="BrowserScan">
+            <span class="zc-check-icon"><i data-lucide="scan"></i></span>
+            <span class="zc-check-text"><strong>BrowserScan</strong><small>Bot 风险检测</small></span>
+          </button>
+          <button class="detect-btn zc-check-card" data-url="https://demo.fingerprint.com/playground" title="FingerprintJS">
+            <span class="zc-check-icon is-sky"><i data-lucide="fingerprint"></i></span>
+            <span class="zc-check-text"><strong>FingerprintJS</strong><small>指纹唯一性</small></span>
+          </button>
+          <button class="detect-btn zc-check-card" data-url="https://browserleaks.com/canvas" title="BrowserLeaks">
+            <span class="zc-check-icon is-amber"><i data-lucide="paintbrush"></i></span>
+            <span class="zc-check-text"><strong>BrowserLeaks</strong><small>Canvas / WebRTC</small></span>
+          </button>
+          <button class="detect-btn zc-check-card" data-url="https://bot.incolumitas.com" title="Incolumitas">
+            <span class="zc-check-icon is-emerald"><i data-lucide="shield"></i></span>
+            <span class="zc-check-text"><strong>Incolumitas</strong><small>综合隐身评分</small></span>
+          </button>
         </div>
       </section>
     </main>

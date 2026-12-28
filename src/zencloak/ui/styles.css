@@ -3657,3 +3657,1155 @@ textarea {
 
 
 
+
+
+/* ===== ZenCloak Motion & Interaction Polish (d3-skill + dongtai-skill) ===== */
+
+:root {
+  --zc-ease-out: cubic-bezier(0.22, 0.8, 0.2, 1);
+  --zc-ease-local: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* 1. Shared Sliding Pill Indicator for segmented controls */
+.zc-pill-host {
+  position: relative;
+  isolation: isolate;
+}
+
+.zc-pill-host > :not(.zc-pill-thumb) {
+  position: relative;
+  z-index: 1;
+}
+
+.zc-pill-thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0;
+  border-radius: 999px;
+  background: var(--panel);
+  box-shadow: 0 2px 8px -2px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform 0.34s var(--zc-ease-out),
+    width 0.34s var(--zc-ease-out),
+    height 0.28s var(--zc-ease-out),
+    opacity 0.18s ease;
+  will-change: transform, width;
+}
+
+/* Classic theme profile tabs use a clean bottom underline indicator instead of a floating pill */
+:root[data-ui-style="classic"] .panel .tabs.zc-pill-host .zc-pill-thumb {
+  border-radius: 2px;
+  background: var(--accent);
+  box-shadow: none;
+  height: 2px !important;
+  top: auto !important;
+  bottom: 0;
+}
+
+:root[data-ui-style="classic"] .panel .tabs.zc-pill-host .tab.active {
+  border-bottom-color: transparent;
+}
+
+/* When the sliding thumb is active, suppress static active backgrounds so only one pill moves */
+[data-ui-style="glass"] .tabs.zc-pill-host .tab.active {
+  background: transparent;
+  box-shadow: none;
+}
+
+.mode-nav.zc-pill-host .zc-pill-thumb {
+  border-radius: 8px;
+  background: var(--sd-btn);
+  box-shadow: 0 2px 8px -2px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+[data-theme="dark"] .mode-nav.zc-pill-host .zc-pill-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 2px 10px -2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.mode-nav.zc-pill-host .mode-btn.active {
+  background: transparent;
+  box-shadow: none;
+}
+
+.settings-tabs.zc-pill-host .zc-pill-thumb,
+.ws-subtabs.zc-pill-host .zc-pill-thumb {
+  background: var(--lg-surface-strong, var(--surface));
+  box-shadow: 0 2px 10px -3px rgba(15, 23, 42, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+[data-theme="dark"] .settings-tabs.zc-pill-host .zc-pill-thumb,
+[data-theme="dark"] .ws-subtabs.zc-pill-host .zc-pill-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 2px 10px -2px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.settings-tabs.zc-pill-host .settings-tab.active,
+.ws-subtabs.zc-pill-host .ws-subtab.active {
+  background: transparent;
+  box-shadow: none;
+}
+
+[data-ui-style="glass"] .tabs.zc-pill-host .zc-pill-thumb {
+  background: var(--lg-surface-strong);
+  box-shadow: var(--lg-highlight), 0 3px 12px -3px rgba(15, 23, 42, 0.18);
+}
+
+/* 2. Directional Tab / Pane Entrance */
+@keyframes zc-pane-in-right {
+  from {
+    opacity: 0;
+    transform: translate3d(14px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes zc-pane-in-left {
+  from {
+    opacity: 0;
+    transform: translate3d(-14px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes zc-shell-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.996);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.zc-enter-right {
+  animation: zc-pane-in-right 0.3s var(--zc-ease-out) both;
+}
+
+.zc-enter-left {
+  animation: zc-pane-in-left 0.3s var(--zc-ease-out) both;
+}
+
+.zc-shell-in {
+  animation: zc-shell-in 0.28s var(--zc-ease-out) both;
+}
+
+/* 3. Gliding Hover Highlight inside Sidebar Profile List */
+.profile-list.zc-hover-host {
+  position: relative;
+}
+
+.zc-hover-ghost {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0;
+  border-radius: 14px;
+  background: rgba(19, 130, 113, 0.08);
+  border: 1px solid rgba(19, 130, 113, 0.14);
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform 0.24s var(--zc-ease-out),
+    width 0.24s var(--zc-ease-out),
+    height 0.2s var(--zc-ease-out),
+    opacity 0.16s ease;
+  will-change: transform;
+}
+
+[data-theme="dark"] .zc-hover-ghost {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.profile-list.zc-hover-host > .profile-item {
+  position: relative;
+  z-index: 1;
+}
+
+[data-ui-style="glass"] .profile-list.zc-hover-host .profile-item:hover:not(.active) {
+  background: transparent;
+  border-color: transparent;
+}
+
+/* 4. Custom Rounded Checkbox (fixes stark white squares in dark mode) */
+.profile-check {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  border: 1.5px solid var(--line-strong);
+  background: var(--lg-field, var(--field));
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease,
+    transform 0.14s var(--zc-ease-out),
+    box-shadow 0.16s ease;
+  flex: none;
+}
+
+[data-theme="dark"] .profile-check {
+  border-color: rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.profile-check:hover {
+  border-color: var(--accent);
+}
+
+.profile-check:active {
+  transform: scale(0.9);
+}
+
+.profile-check:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.5 6.3 5 8.8 9.5 3.6' stroke='%23ffffff' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-size: 11px 11px;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+/* 5. Crisp Horizontal 2FA TOTP Live Card + Animated Countdown Bar */
+.field.totp-live-box {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--lg-field, var(--field));
+  overflow: hidden;
+  transition: border-color 0.22s ease, background 0.22s ease;
+}
+
+.field.totp-live-box[hidden] {
+  display: none !important;
+}
+
+.field.totp-live-box.is-warn {
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.field.totp-live-box.is-urgent {
+  border-color: rgba(239, 68, 68, 0.5);
+}
+
+.totp-live-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.totp-code {
+  display: inline-block;
+  font-family: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 2.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-strong);
+  overflow: hidden;
+  line-height: 1.25;
+}
+
+.totp-live-box.is-warn .totp-code {
+  color: var(--amber);
+}
+
+.totp-live-box.is-urgent .totp-code {
+  color: var(--danger);
+}
+
+.totp-countdown {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  transition: background 0.22s ease, color 0.22s ease;
+}
+
+.totp-live-box.is-warn .totp-countdown {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.totp-live-box.is-urgent .totp-countdown {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.totp-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.totp-progress-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, var(--accent), #2bb673);
+  border-radius: 0 3px 3px 0;
+  transition: width 0.9s linear, background 0.25s ease;
+}
+
+.totp-live-box.is-warn .totp-progress-fill {
+  background: linear-gradient(90deg, #f59e0b, #fbbf24);
+}
+
+.totp-live-box.is-urgent .totp-progress-fill {
+  background: linear-gradient(90deg, #dc2626, #f87171);
+}
+
+@keyframes zc-code-roll {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.zc-code-roll {
+  animation: zc-code-roll 0.32s var(--zc-ease-out);
+}
+
+/* 6. Status Badge & Sidebar Running Dot Calm Breathing Ring */
+@keyframes zc-breathe {
+  0%, 100% {
+    box-shadow: 0 0 0 3px rgba(43, 182, 115, 0.22);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(43, 182, 115, 0.08);
+  }
+}
+
+@keyframes zc-breathe-amber {
+  0%, 100% {
+    box-shadow: 0 0 0 3px rgba(226, 160, 63, 0.28);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(226, 160, 63, 0.08);
+  }
+}
+
+.pstatus.running,
+.badge.running::before {
+  animation: zc-breathe 2.4s ease-in-out infinite;
+}
+
+.pstatus.launching,
+.pstatus.stopping,
+.badge.launching::before,
+.badge.stopping::before {
+  animation: zc-breathe-amber 1.4s ease-in-out infinite;
+}
+
+/* 7. More Menu & Modal Spring Entrance */
+@keyframes zc-menu-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes zc-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes zc-modal-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.972);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.menu:not([hidden]) {
+  transform-origin: top right;
+  animation: zc-menu-in 0.2s var(--zc-ease-out) both;
+}
+
+.modal-backdrop:not([hidden]) {
+  animation: zc-backdrop-in 0.18s ease both;
+}
+
+.modal-backdrop:not([hidden]) .modal {
+  animation: zc-modal-in 0.28s var(--zc-ease-out) both;
+}
+
+/* Keep glass modal text effortlessly legible over complex form backgrounds */
+[data-ui-style="glass"] .modal {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(32px) saturate(190%);
+  -webkit-backdrop-filter: blur(32px) saturate(190%);
+}
+
+[data-ui-style="glass"][data-theme="dark"] .modal {
+  background: rgba(26, 32, 40, 0.9);
+}
+
+/* Ensure classic & glass modals settle cleanly without lingering opacity stacking */
+.modal-backdrop:not([hidden]) {
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+/* 8. Dice Spin & Value Flash + Localized Confirm */
+@keyframes zc-dice-spin {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  45% {
+    transform: rotate(180deg) scale(1.14);
+  }
+  100% {
+    transform: rotate(360deg) scale(1);
+  }
+}
+
+@keyframes zc-value-flash {
+  0% {
+    box-shadow: 0 0 0 0 var(--accent-ring);
+    border-color: var(--accent);
+  }
+  100% {
+    box-shadow: 0 0 0 5px rgba(19, 130, 113, 0);
+  }
+}
+
+.zc-dice-spin svg {
+  animation: zc-dice-spin 0.44s var(--zc-ease-out);
+}
+
+.zc-value-flash {
+  animation: zc-value-flash 0.42s var(--zc-ease-out);
+}
+
+.btn.zc-confirmed {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px var(--accent-ring) !important;
+}
+
+#seed {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 9. Detect Bar, Color Swatches & Liquid Glass Workspace Polish */
+[data-ui-style="glass"] .detect-btn {
+  transition:
+    transform 0.18s var(--zc-ease-out),
+    background 0.18s ease,
+    color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+
+[data-ui-style="glass"] .detect-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px -8px rgba(19, 130, 113, 0.35);
+}
+
+[data-ui-style="glass"] .detect-btn:active:not(:disabled) {
+  transform: translateY(0) scale(0.975);
+}
+
+.swatch {
+  transition: transform 0.2s var(--zc-ease-out), box-shadow 0.18s ease;
+}
+
+.swatch:active {
+  transform: scale(0.92);
+}
+
+/* Carry Liquid Glass warmth & depth into the Workspace Shell */
+[data-ui-style="glass"] .workspace-shell {
+  background: transparent;
+}
+
+[data-ui-style="glass"] .ws-rail {
+  background: var(--lg-sidebar);
+  backdrop-filter: var(--lg-blur);
+  -webkit-backdrop-filter: var(--lg-blur);
+  border-right: 1px solid var(--lg-border-outer);
+}
+
+[data-ui-style="glass"] .ws-topbar {
+  background: var(--lg-surface);
+  backdrop-filter: var(--lg-blur);
+  -webkit-backdrop-filter: var(--lg-blur);
+  border-bottom: 1px solid var(--lg-border-outer);
+  box-shadow: var(--lg-highlight);
+}
+
+[data-ui-style="glass"] .ws-account-col {
+  background: var(--lg-sidebar);
+  backdrop-filter: blur(18px);
+  border-right: 1px solid var(--lg-border-outer);
+}
+
+[data-ui-style="glass"] .ws-account-item,
+[data-ui-style="glass"] .ws-grid-cell,
+[data-ui-style="glass"] .ws-grid-bar,
+[data-ui-style="glass"] .ws-sync-bar {
+  border-color: var(--lg-border);
+  box-shadow: var(--lg-highlight);
+  transition: transform 0.18s var(--zc-ease-out), border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+}
+
+[data-ui-style="glass"] .ws-account-item:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent);
+  box-shadow: var(--lg-highlight), 0 8px 20px -12px rgba(15, 23, 42, 0.28);
+}
+
+/* Keep focus rings crisp for keyboard navigation */
+.btn:focus-visible,
+.tab:focus-visible,
+.mode-btn:focus-visible,
+.settings-tab:focus-visible,
+.ws-subtab:focus-visible,
+.profile-item:focus-visible,
+.swatch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Honor user OS reduced-motion preference */
+@media (prefers-reduced-motion: reduce) {
+  .zc-pill-thumb,
+  .zc-hover-ghost,
+  .totp-progress-fill,
+  .btn,
+  .swatch,
+  .profile-check,
+  .detect-btn {
+    transition-duration: 0.01ms !important;
+  }
+
+  .zc-enter-right,
+  .zc-enter-left,
+  .zc-shell-in,
+  .zc-code-roll,
+  .zc-dice-spin svg,
+  .zc-value-flash,
+  .menu:not([hidden]),
+  .modal-backdrop:not([hidden]),
+  .modal-backdrop:not([hidden]) .modal,
+  .pstatus.running,
+  .badge.running::before,
+  .pstatus.launching,
+  .pstatus.stopping,
+  .badge.launching::before,
+  .badge.stopping::before {
+    animation: none !important;
+  }
+}
+
+
+/* ===== ZenCloak Visual Redesign v2: Bento Cards, Identity Hero & Device Spec ===== */
+
+:root {
+  --border: var(--line-strong);
+  --ink-muted: var(--muted);
+}
+
+[data-theme="dark"] {
+  --border: rgba(255, 255, 255, 0.11);
+  --ink-muted: var(--muted);
+}
+
+/* Crisp ambient mesh backdrop (noticeably richer & cleaner depth) */
+[data-ui-style="glass"] body {
+  background-color: #e9f2f6;
+  background-image:
+    radial-gradient(ellipse 60% 55% at 8% 12%, rgba(20, 184, 166, 0.30) 0%, transparent 55%),
+    radial-gradient(ellipse 55% 50% at 92% 14%, rgba(56, 189, 248, 0.28) 0%, transparent 55%),
+    radial-gradient(ellipse 50% 55% at 78% 92%, rgba(16, 185, 129, 0.20) 0%, transparent 58%),
+    radial-gradient(ellipse 45% 48% at 18% 88%, rgba(245, 158, 11, 0.15) 0%, transparent 56%),
+    linear-gradient(150deg, #ecf5f8 0%, #f4f7fa 48%, #e8f1f5 100%);
+}
+
+[data-ui-style="glass"][data-theme="dark"] body {
+  background-color: #080f14;
+  background-image:
+    radial-gradient(ellipse 60% 55% at 10% 12%, rgba(19, 130, 113, 0.42) 0%, transparent 56%),
+    radial-gradient(ellipse 55% 50% at 92% 16%, rgba(14, 116, 144, 0.34) 0%, transparent 56%),
+    radial-gradient(ellipse 50% 50% at 76% 90%, rgba(16, 185, 129, 0.20) 0%, transparent 58%),
+    linear-gradient(155deg, #070d12 0%, #0d161d 52%, #081016 100%);
+}
+
+/* 1. Toolbar Profile Identity Hero Header */
+.zc-identity-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.zc-profile-avatar {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  flex: none;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  background: linear-gradient(135deg, var(--zc-avatar-color, #138271), color-mix(in srgb, var(--zc-avatar-color, #138271) 70%, #0f172a));
+  box-shadow:
+    0 8px 20px -8px color-mix(in srgb, var(--zc-avatar-color, #138271) 65%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42);
+  transition: background 0.28s ease, box-shadow 0.28s ease, transform 0.22s var(--zc-ease-out);
+}
+
+.zc-profile-avatar.zc-avatar-pop {
+  transform: scale(1.06);
+}
+
+.zc-identity-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.zc-identity-text h1 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+}
+
+.zc-meta-chips {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.zc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 21px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--muted);
+  border: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+[data-theme="dark"] .zc-chip {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.08);
+  color: rgba(232, 239, 235, 0.82);
+}
+
+.zc-chip.is-accent {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  border-color: transparent;
+}
+
+.zc-chip.is-warn {
+  background: var(--amber-soft);
+  color: var(--amber);
+  border-color: transparent;
+}
+
+.zc-chip.is-bad {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-color: transparent;
+}
+
+/* 2. Elevated Bento Card Architecture inside Profile Form */
+.main {
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+[data-ui-style="glass"] .toolbar {
+  padding: 11px 16px;
+  margin-bottom: 2px;
+}
+
+.panel {
+  border-radius: 20px !important;
+  padding: 12px 16px 14px;
+  min-height: 0;
+}
+
+[data-ui-style="glass"] .panel {
+  background: var(--lg-surface);
+  backdrop-filter: var(--lg-blur);
+  -webkit-backdrop-filter: var(--lg-blur);
+  border: 1px solid var(--lg-border);
+  box-shadow: var(--lg-highlight), var(--lg-shadow);
+}
+
+.panel .tabs {
+  margin-bottom: 10px;
+}
+
+.form {
+  padding: 0;
+}
+
+.zc-bento-grid {
+  gap: 10px !important;
+}
+
+.setting-card.zc-bento {
+  gap: 9px;
+  padding: 12px 14px;
+  border-radius: 15px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 6px 20px -14px rgba(15, 23, 42, 0.14);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.zc-bento #notes {
+  height: 46px;
+}
+
+.zc-bento .zc-bento-head {
+  padding-bottom: 7px;
+}
+
+.zc-device-card {
+  gap: 10px !important;
+  padding: 13px 16px !important;
+}
+
+.zc-spec {
+  padding: 7px 10px !important;
+}
+
+.setting-card.zc-bento:hover {
+  border-color: rgba(19, 130, 113, 0.22);
+}
+
+[data-theme="dark"] .setting-card.zc-bento {
+  border-color: rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.035);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+[data-theme="dark"] .setting-card.zc-bento:hover {
+  border-color: rgba(53, 185, 138, 0.3);
+}
+
+.zc-bento-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.zc-bento-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  flex: none;
+}
+
+.zc-bento-icon.is-amber {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.zc-bento-icon.is-sky {
+  background: rgba(14, 165, 233, 0.14);
+  color: #0284c7;
+}
+
+[data-theme="dark"] .zc-bento-icon.is-sky {
+  color: #38bdf8;
+}
+
+.zc-bento-icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+.zc-bento-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.zc-bento-title-wrap .setting-card-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.zc-bento-sub {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* 3. Live Virtual Device Spec Hero Card (Fingerprint Tab) */
+.zc-device-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
+  border-radius: 18px;
+  color: #ecfdf5;
+  background:
+    radial-gradient(circle at 88% 18%, rgba(45, 212, 191, 0.28) 0%, transparent 45%),
+    radial-gradient(circle at 12% 90%, rgba(14, 165, 233, 0.22) 0%, transparent 50%),
+    linear-gradient(135deg, #0c2622 0%, #10332e 48%, #0d212b 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 14px 32px -14px rgba(12, 38, 34, 0.55);
+  overflow: hidden;
+}
+
+.zc-device-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.zc-device-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  font-size: 12px;
+  font-weight: 700;
+  color: #f0fdfa;
+}
+
+.zc-device-badge svg {
+  width: 14px;
+  height: 14px;
+  color: #5eead4;
+}
+
+.zc-device-seed {
+  font-family: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+  font-size: 11.5px;
+  letter-spacing: 0.08em;
+  color: rgba(236, 253, 245, 0.72);
+}
+
+.zc-device-seed strong {
+  font-size: 15px;
+  color: #5eead4;
+  font-variant-numeric: tabular-nums;
+}
+
+.zc-device-specs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.zc-spec {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  min-width: 0;
+}
+
+.zc-spec span {
+  font-size: 10.5px;
+  color: rgba(236, 253, 245, 0.62);
+}
+
+.zc-spec strong {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zc-device-card.zc-spec-pulse {
+  animation: zc-spec-pulse 0.45s var(--zc-ease-out);
+}
+
+@keyframes zc-spec-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(94, 234, 212, 0.55), 0 14px 32px -14px rgba(12, 38, 34, 0.55); }
+  100% { box-shadow: 0 0 0 8px rgba(94, 234, 212, 0), 0 14px 32px -14px rgba(12, 38, 34, 0.55); }
+}
+
+/* 4. Circular SVG Countdown Ring inside TOTP Card */
+.totp-ring-wrap {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex: none;
+}
+
+.totp-ring {
+  width: 44px;
+  height: 44px;
+  transform: rotate(-90deg);
+}
+
+.totp-ring-track {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 3;
+}
+
+.totp-ring-arc {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 3;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.9s linear, stroke 0.25s ease;
+}
+
+.totp-live-box.is-warn .totp-ring-arc {
+  stroke: #f59e0b;
+}
+
+.totp-live-box.is-urgent .totp-ring-arc {
+  stroke: #dc2626;
+}
+
+.totp-ring-wrap .totp-countdown {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  background: transparent !important;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.totp-code-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+/* 5. Enhanced 2FA Card Tint */
+.field.totp-live-box {
+  background: linear-gradient(135deg, rgba(19, 130, 113, 0.08) 0%, rgba(255, 255, 255, 0.65) 100%) !important;
+  border-color: rgba(19, 130, 113, 0.22) !important;
+}
+
+[data-theme="dark"] .field.totp-live-box {
+  background: linear-gradient(135deg, rgba(26, 156, 135, 0.16) 0%, rgba(255, 255, 255, 0.04) 100%) !important;
+  border-color: rgba(53, 185, 138, 0.26) !important;
+}
+
+/* 6. Upgraded Sidebar Craft: Soft Borderless Tinted Tags + Glowing Active Dot */
+.tag-chip,
+.ptag {
+  border-color: transparent !important;
+  background: rgba(15, 23, 42, 0.055) !important;
+  color: var(--sd-muted) !important;
+  font-weight: 500;
+}
+
+[data-theme="dark"] .tag-chip,
+[data-theme="dark"] .ptag {
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: rgba(232, 239, 235, 0.78) !important;
+}
+
+.tag-chip.active {
+  background: var(--accent) !important;
+  color: #ffffff !important;
+}
+
+.sidebar .profile-item.active {
+  border-color: rgba(19, 130, 113, 0.26) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.75),
+    0 8px 20px -10px rgba(19, 130, 113, 0.35) !important;
+}
+
+[data-theme="dark"] .sidebar .profile-item.active {
+  background: rgba(26, 156, 135, 0.16) !important;
+  border-color: rgba(53, 185, 138, 0.34) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 20px -12px rgba(0, 0, 0, 0.5) !important;
+}
+
+.pcolor {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.7), 0 2px 6px -1px rgba(0, 0, 0, 0.22);
+}
+
+[data-theme="dark"] .pcolor {
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.35), 0 2px 8px -1px rgba(0, 0, 0, 0.45);
+}
+
+/* 7. Upgraded 4-Card Quick Verification Dock */
+[data-ui-style="glass"] .zc-detect-dock {
+  padding: 12px 14px;
+  border-radius: 20px;
+}
+
+[data-ui-style="glass"] .detect-btn.zc-check-card {
+  height: auto;
+  min-height: 54px;
+  padding: 9px 12px;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 10px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.62);
+  border: 1px solid rgba(15, 23, 42, 0.07);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+[data-theme="dark"] .detect-btn.zc-check-card {
+  background: rgba(255, 255, 255, 0.045);
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+[data-ui-style="glass"] .detect-btn.zc-check-card:hover:not(:disabled) {
+  background: var(--lg-surface-strong);
+  border-color: rgba(19, 130, 113, 0.32);
+  transform: translateY(-2px);
+  box-shadow: 0 10px 22px -12px rgba(19, 130, 113, 0.42);
+}
+
+.zc-check-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  flex: none;
+}
+
+.zc-check-icon.is-sky {
+  background: rgba(14, 165, 233, 0.14);
+  color: #0284c7;
+}
+
+.zc-check-icon.is-amber {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.zc-check-icon.is-emerald {
+  background: rgba(16, 185, 129, 0.16);
+  color: #059669;
+}
+
+[data-theme="dark"] .zc-check-icon.is-sky { color: #38bdf8; }
+[data-theme="dark"] .zc-check-icon.is-emerald { color: #34d399; }
+
+.zc-check-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+  min-width: 0;
+}
+
+.zc-check-text strong {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.zc-check-text small {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zc-device-card.zc-spec-pulse,
+  .zc-profile-avatar.zc-avatar-pop {
+    animation: none !important;
+    transform: none !important;
+  }
+  .totp-ring-arc {
+    transition-duration: 0.01ms !important;
+  }
+}
