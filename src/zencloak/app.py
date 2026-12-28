@@ -258,7 +258,10 @@ def main(argv: list[str] | None = None) -> None:
     configure_shutdown_log(args.data_dir)
     _trace_shutdown(f"started pid={os.getpid()}")
 
+    from zencloak.core.global_library import GlobalLibraryStore
+
     store = ProfileStore(args.data_dir, auto_init=True)
+    global_library = GlobalLibraryStore(store.root)
     proxy_manager = ProxyManager(data_root=store.data_dir / "proxy")
     try:
         proxy_manager.sweep_orphans()
@@ -267,6 +270,7 @@ def main(argv: list[str] | None = None) -> None:
     sessions = SessionManager(
         data_root=store.data_dir,
         proxy_manager=proxy_manager,
+        global_library=global_library,
     )
     workspace_manager = WorkspaceManager(
         data_root=store.data_dir,
@@ -509,6 +513,10 @@ def main(argv: list[str] | None = None) -> None:
             pass
         try:
             app.state.task_scheduler.stop()
+        except Exception:
+            pass
+        try:
+            app.state.synchronizer.stop()
         except Exception:
             pass
         try:

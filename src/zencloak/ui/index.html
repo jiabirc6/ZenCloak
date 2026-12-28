@@ -25,6 +25,7 @@
   </script>
   <script src="vendor/lucide.min.js" defer></script>
   <script src="remote-mcp.js" defer></script>
+  <script src="extras.js" defer></script>
   <script src="app.js" defer></script>
   <script src="file-mode.js" defer></script>
   <script src="url-opener.js" defer></script>
@@ -125,6 +126,7 @@
               <button id="downloadsBtn" class="menu-item" role="menuitem" disabled><i data-lucide="folder-open"></i>下载目录</button>
               <button id="clearCacheBtn" class="menu-item" role="menuitem" disabled><i data-lucide="eraser"></i>清理缓存（保留登录态）</button>
               <button id="healthBtn" class="menu-item" role="menuitem" disabled><i data-lucide="activity"></i>指纹体检</button>
+              <button id="cookieRobotBtn" class="menu-item" role="menuitem" disabled><i data-lucide="bot"></i>一键自动养号（Cookie Robot）</button>
               <div class="menu-sep"></div>
               <button id="batchLaunchBtn" class="menu-item" role="menuitem" disabled><i data-lucide="play"></i>批量启动所选</button>
               <button id="batchStopBtn" class="menu-item" role="menuitem" disabled><i data-lucide="square"></i>批量停止所选</button>
@@ -177,6 +179,31 @@
             <div class="field full">
               <label for="tags">标签（用逗号分隔，用于分组和筛选）</label>
               <input id="tags" type="text" placeholder="例如：美国, 广告, 主力">
+            </div>
+            <div class="field">
+              <label for="accountStatus">账号状态</label>
+              <select id="accountStatus">
+                <option value="">未标注</option>
+                <option value="normal">正常</option>
+                <option value="verify">待验证</option>
+                <option value="limited">受限 / 限流</option>
+                <option value="banned">已封禁</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="totpSecretInput">2FA 密钥（TOTP · DPAPI 加密）</label>
+              <input id="totpSecretInput" type="password" autocomplete="off" placeholder="输入 Base32 密钥或 otpauth:// 链接">
+            </div>
+            <div id="totpLiveBox" class="field full totp-live-box" hidden>
+              <div class="totp-live-left">
+                <span class="muted">当前 2FA 验证码</span>
+                <code id="totpCodeValue" class="totp-code">--- ---</code>
+                <span id="totpCountdown" class="totp-countdown">30s</span>
+              </div>
+              <div class="inline-row">
+                <button id="totpCopyBtn" class="btn primary" type="button">复制验证码</button>
+                <button id="totpClearBtn" class="btn danger" type="button">清除密钥</button>
+              </div>
             </div>
           </div>
 
@@ -439,6 +466,15 @@
                   <i data-lucide="radar"></i>外联日志
                 </button>
                 <span id="proxyStatusText" class="muted"></span>
+              </div>
+              <div class="setting-row">
+                <div class="setting-row-text">
+                  <span class="setting-row-label">启动前自动故障转移（Failover）</span>
+                  <span class="setting-row-desc">绑定节点不可达时自动切换同地区最快备用节点；全部失败则阻止启动防漏 IP</span>
+                </div>
+                <label class="toggle">
+                  <input id="proxyAutoFailover" type="checkbox">
+                </label>
               </div>
             </div>
 
@@ -735,6 +771,7 @@
             <button class="settings-tab active" type="button" data-settings-tab="appearance" role="tab" aria-selected="true">外观与风格</button>
             <button class="settings-tab" type="button" data-settings-tab="remote-mcp" role="tab" aria-selected="false">远程 MCP</button>
             <button class="settings-tab" type="button" data-settings-tab="tasks" role="tab" aria-selected="false">定时任务</button>
+            <button class="settings-tab" type="button" data-settings-tab="library-sync" role="tab" aria-selected="false">扩展与同步</button>
           </div>
         </div>
         <button id="settingsCloseBtn" class="btn" type="button"><i data-lucide="x"></i>关闭</button>
@@ -917,7 +954,14 @@
                 </label>
               </div>
               <label class="remote-mcp-field">
-                <span>动作步骤 JSON 数组（可选，支持 click / fill / press / wait）</span>
+                <div class="remote-mcp-head">
+                  <span>动作步骤 JSON 数组（可选，支持 click / fill / press / wait / scroll）</span>
+                  <div class="remote-mcp-actions">
+                    <button id="taskRecStartBtn" class="btn" type="button">录制动作</button>
+                    <button id="taskRecStopBtn" class="btn danger" type="button" hidden>停止并填入</button>
+                  </div>
+                </div>
+                <span id="taskRecStatus" class="modal-hint"></span>
                 <textarea id="taskNewSteps" rows="3" placeholder='[{"action":"wait","ms":2000},{"action":"click","selector":"button.checkin"}]'></textarea>
               </label>
               <div class="setting-row">
@@ -947,6 +991,108 @@
               <div class="setting-card-title">已配置任务</div>
               <div id="taskList" class="remote-mcp-token-list">
                 <div class="modal-hint">暂无定时任务</div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div class="settings-pane" data-settings-pane="library-sync">
+          <section class="settings-section">
+            <h3 class="settings-title">全局扩展库与书签模板</h3>
+            <div class="setting-card">
+              <div class="setting-card-title">全局扩展库（自动挂载至所有或指定标签档案）</div>
+              <div class="task-form-row">
+                <label class="remote-mcp-field">
+                  <span>挂载范围</span>
+                  <select id="globalExtScope">
+                    <option value="all">全部档案自动挂载</option>
+                    <option value="tags">仅指定标签的档案</option>
+                    <option value="none">暂不自动挂载</option>
+                  </select>
+                </label>
+                <label class="remote-mcp-field">
+                  <span>匹配标签（逗号分隔，选“指定标签”时生效）</span>
+                  <input id="globalExtTags" type="text" placeholder="例如：muse, 主力">
+                </label>
+              </div>
+              <div class="remote-mcp-actions">
+                <button id="globalExtPickDirBtn" class="btn" type="button">导入扩展目录</button>
+                <button id="globalExtPickFileBtn" class="btn" type="button">导入 .crx 文件</button>
+              </div>
+              <div id="globalExtList" class="remote-mcp-token-list">
+                <div class="modal-hint">尚未添加全局扩展</div>
+              </div>
+            </div>
+
+            <div class="setting-card">
+              <div class="setting-card-title">全局书签模板（启动档案时自动补齐到书签栏）</div>
+              <label class="remote-mcp-field">
+                <span>每行一条：<code>标题 | https://网址</code>（已存在相同网址会自动跳过）</span>
+                <textarea id="globalBookmarksText" rows="3" placeholder="Muse | https://muse.ai/&#10;BrowserScan | https://browserscan.net/"></textarea>
+              </label>
+              <div class="remote-mcp-actions">
+                <button id="globalBookmarksSaveBtn" class="btn primary" type="button">保存书签模板</button>
+              </div>
+            </div>
+
+            <div class="setting-card">
+              <div class="setting-card-title">多机端到端加密同步（本地 / NAS 共享目录 / WebDAV）</div>
+              <div class="task-form-row">
+                <label class="remote-mcp-field">
+                  <span>同步方式</span>
+                  <select id="syncMode">
+                    <option value="folder">本地 / NAS 共享目录（如 \\192.168.31.144\...）</option>
+                    <option value="webdav">WebDAV（飞牛 NAS / 坚果云 / 自建）</option>
+                  </select>
+                </label>
+                <label class="remote-mcp-field">
+                  <span>同步加密口令（至少 8 位，AES-256 端到端加密）</span>
+                  <input id="syncPassphrase" type="password" autocomplete="new-password" placeholder="至少 8 位口令">
+                </label>
+              </div>
+              <div id="syncFolderRow" class="remote-mcp-field">
+                <span>同步目录路径</span>
+                <div class="inline-row">
+                  <input id="syncFolderPath" type="text" placeholder="例如：\\192.168.31.144\share\zencloak-sync">
+                  <button id="syncPickFolderBtn" class="btn" type="button">浏览</button>
+                </div>
+              </div>
+              <div id="syncWebdavFields" hidden>
+                <label class="remote-mcp-field">
+                  <span>WebDAV 目录 URL</span>
+                  <input id="syncWebdavUrl" type="url" placeholder="http://192.168.31.144:5005/zencloak">
+                </label>
+                <div class="task-form-row">
+                  <label class="remote-mcp-field">
+                    <span>WebDAV 用户名</span>
+                    <input id="syncWebdavUser" type="text" autocomplete="off">
+                  </label>
+                  <label class="remote-mcp-field">
+                    <span>WebDAV 密码（DPAPI 加密保存）</span>
+                    <input id="syncWebdavPass" type="password" autocomplete="new-password">
+                  </label>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-row-text">
+                  <span class="setting-row-label">同步登录态与 Cookie</span>
+                  <span class="setting-row-desc">勾选后会同步浏览器数据（跳过运行中档案与缓存）</span>
+                </div>
+                <label class="toggle"><input id="syncIncludeData" type="checkbox" checked></label>
+              </div>
+              <div class="setting-row">
+                <div class="setting-row-text">
+                  <span class="setting-row-label">拉取时覆盖本地同名档案</span>
+                  <span class="setting-row-desc">默认仅合并新增档案，勾选则用远端覆盖本地旧档案</span>
+                </div>
+                <label class="toggle"><input id="syncOverwrite" type="checkbox"></label>
+              </div>
+              <p id="syncStatusText" class="modal-hint"></p>
+              <div class="remote-mcp-actions">
+                <button id="syncSaveBtn" class="btn" type="button">保存配置</button>
+                <button id="syncCheckBtn" class="btn" type="button">检测远端</button>
+                <button id="syncPushBtn" class="btn primary" type="button">推送到同步端</button>
+                <button id="syncPullBtn" class="btn" type="button">从同步端拉取</button>
               </div>
             </div>
           </section>
@@ -1124,6 +1270,23 @@
             </button>
           </div>
         </div>
+        <div id="wsSyncBar" class="ws-sync-bar">
+          <div class="ws-sync-left">
+            <span class="ws-sync-label">多窗同步器</span>
+            <select id="wsSyncMasterSelect" class="ws-slot-select ws-sync-select" aria-label="主控窗口"></select>
+            <span class="muted">随机延迟</span>
+            <input id="wsSyncJitterMin" class="ws-sync-num" type="number" min="0" max="2000" value="50" title="最小随机延迟(ms)">
+            <span class="muted">~</span>
+            <input id="wsSyncJitterMax" class="ws-sync-num" type="number" min="0" max="3000" value="220" title="最大随机延迟(ms)">
+            <span class="muted">ms</span>
+            <button id="wsSyncToggleBtn" class="btn primary ws-sm-btn" type="button" data-active="0">开启同步</button>
+            <span id="wsSyncBadge" class="remote-mcp-badge">未开启</span>
+          </div>
+          <div class="ws-sync-right">
+            <input id="wsSyncBroadcastUrl" class="ws-sync-url" type="url" placeholder="输入网址同步打开到全部运行中窗口...">
+            <button id="wsSyncBroadcastBtn" class="btn ws-sm-btn" type="button">同步打开</button>
+          </div>
+        </div>
         <div id="wsGridContainer" class="ws-grid-container cols-2"></div>
       </section>
     </div>
@@ -1156,6 +1319,68 @@
         <div class="modal-actions">
           <button id="wsAddAppSaveBtn" class="btn primary" type="button"><i data-lucide="plus"></i>添加应用</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Cookie Robot warm-up modal -->
+  <div id="cookieRobotModal" class="modal-backdrop" hidden>
+    <div class="modal">
+      <div class="modal-head">
+        <h2>一键自动养号（Cookie Robot）</h2>
+        <button id="cookieRobotCloseBtn" class="btn" type="button"><i data-lucide="x"></i>关闭</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-hint">模拟真人随机滚动与停留，自动访问常见站点积累自然 Cookie 与浏览历史，降低新号风控概率。</p>
+        <div class="field full">
+          <label for="cookieRobotPreset">预设站点包</label>
+          <select id="cookieRobotPreset">
+            <option value="general">综合国际常用站（Wikipedia / GitHub / BBC / HN）</option>
+            <option value="ecommerce">跨境电商常用站（Amazon / eBay / Etsy / Walmart）</option>
+            <option value="social">社媒与内容站（Reddit / IMDb / Medium / Pinterest）</option>
+            <option value="">不使用预设（仅访问下方自定义网址）</option>
+          </select>
+        </div>
+        <div class="field full">
+          <label for="cookieRobotUrls">自定义追加网址（每行一条，可选）</label>
+          <textarea id="cookieRobotUrls" rows="3" placeholder="https://www.nytimes.com/"></textarea>
+        </div>
+        <div class="task-form-row">
+          <label class="remote-mcp-field">
+            <span>每站停留（秒，2-60）</span>
+            <input id="cookieRobotDwell" type="number" min="2" max="60" value="8">
+          </label>
+          <label class="remote-mcp-field">
+            <span>每站滚动次数（1-8）</span>
+            <input id="cookieRobotScrolls" type="number" min="1" max="8" value="3">
+          </label>
+        </div>
+        <div class="setting-row">
+          <div class="setting-row-text"><span class="setting-row-label">后台无头运行</span></div>
+          <label class="toggle"><input id="cookieRobotHeadless" type="checkbox" checked></label>
+        </div>
+        <div class="setting-row">
+          <div class="setting-row-text"><span class="setting-row-label">养号完成后自动关闭档案</span></div>
+          <label class="toggle"><input id="cookieRobotAutoStop" type="checkbox" checked></label>
+        </div>
+        <div id="cookieRobotStatusBox" class="modal-hint"></div>
+        <div class="modal-actions">
+          <button id="cookieRobotStopBtn" class="btn danger" type="button" disabled>停止</button>
+          <button id="cookieRobotStartBtn" class="btn primary" type="button">开始养号</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Audit error screenshot preview modal -->
+  <div id="shotPreviewModal" class="modal-backdrop" hidden>
+    <div class="modal modal-settings">
+      <div class="modal-head">
+        <h2>AI 报错现场截图</h2>
+        <button id="shotPreviewCloseBtn" class="btn" type="button"><i data-lucide="x"></i>关闭</button>
+      </div>
+      <div class="modal-body">
+        <img id="shotPreviewImg" class="shot-preview-img" alt="报错现场截图">
       </div>
     </div>
   </div>

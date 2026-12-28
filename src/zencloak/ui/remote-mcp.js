@@ -167,6 +167,17 @@ function buildTokenPermPanel(panel, item) {
   actRow.appendChild(actLabel);
   actRow.appendChild(actSel);
 
+  const totpLabel = document.createElement("label");
+  totpLabel.className = "token-perm-chip";
+  const totpCb = document.createElement("input");
+  totpCb.type = "checkbox";
+  totpCb.checked = Boolean(item.allow_totp);
+  const totpSpan = document.createElement("span");
+  totpSpan.textContent = "允许读取 2FA 验证码（get_totp_code）";
+  totpLabel.appendChild(totpCb);
+  totpLabel.appendChild(totpSpan);
+  actRow.appendChild(totpLabel);
+
   const hint = document.createElement("div");
   hint.className = "modal-hint";
   hint.textContent = "档案白名单（不勾选任何档案 = 允许访问全部档案）：";
@@ -199,10 +210,11 @@ function buildTokenPermPanel(panel, item) {
     ).map((el) => el.value);
     const allow_actions =
       actSel.value === "true" ? true : actSel.value === "false" ? false : null;
+    const allow_totp = Boolean(totpCb.checked);
     try {
       const data = await api(`/api/remote-mcp/tokens/${encodeURIComponent(item.id)}`, {
         method: "PATCH",
-        body: JSON.stringify({ allowed_profile_ids, allow_actions }),
+        body: JSON.stringify({ allowed_profile_ids, allow_actions, allow_totp }),
       });
       renderRemoteMcpSettings(data);
       toast(`已更新「${item.name}」的访问权限`);
@@ -585,6 +597,15 @@ function renderRemoteMcpLogs() {
     right.textContent = item.ok
       ? `成功 ${item.duration_ms}ms`
       : `失败: ${item.error || "错误"}`;
+    if (!item.ok && item.screenshot_id && typeof openAuditShotPreview === "function") {
+      const shotBtn = document.createElement("button");
+      shotBtn.type = "button";
+      shotBtn.className = "btn shot-inline-btn";
+      shotBtn.textContent = "查看现场";
+      shotBtn.addEventListener("click", () => openAuditShotPreview(item.screenshot_id));
+      right.appendChild(document.createTextNode(" "));
+      right.appendChild(shotBtn);
+    }
     row.appendChild(left);
     row.appendChild(right);
     container.appendChild(row);

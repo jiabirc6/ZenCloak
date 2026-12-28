@@ -1,5 +1,6 @@
 import threading
 import time
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from queue import Empty, Queue
@@ -106,11 +107,13 @@ class SessionManager:
         launcher: Callable[..., Any] = launch_persistent_context,
         proxy_manager: Any = None,
         window_fixup: Callable[[int], bool] | None = None,
+        global_library: Any = None,
     ) -> None:
         self.data_root = Path(data_root)
         self._launcher = launcher
         self._proxy_manager = proxy_manager
         self._window_fixup = window_fixup or maximize_profile_window
+        self._global_library = global_library
         self._sessions: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
 
@@ -144,6 +147,8 @@ class SessionManager:
                 "initial_bounds": initial_bounds,
                 "headless": bool(headless),
                 "_suppress_new_page_hook": False,
+                "network_log": deque(maxlen=60),
+                "failover": None,
             }
             thread = threading.Thread(
                 target=self._run_session, args=(profile, session), daemon=True
@@ -204,6 +209,25 @@ class SessionManager:
             raise SessionError(f"指纹探测失败: {result}")
         return result
 
+    def get_network_responses(
+        self,
+        profile_id: str,
+        *,
+        url_filter: str = "",
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        """Return recent captured XHR/fetch responses for a running profile."""
+        with self._lock:
+            session = self._sessions.get(profile_id)
+            if not session or session["status"] not in {"launching", "running"}:
+                raise SessionError("档案未运行")
+            items = list(session.get("network_log") or [])
+        needle = str(url_filter or "").strip().lower()
+        if needle:
+            items = [it for it in items if needle in str(it.get("url") or "").lower()]
+        safe_limit = max(1, min(int(limit or 20), 60))
+        return list(reversed(items[-safe_limit:]))
+
     def run_page_op(
         self,
         profile_id: str,
@@ -215,9 +239,10 @@ class SessionManager:
         return_snapshot: bool = True,
         bounds: dict[str, Any] | None = None,
         url: str | None = None,
+        capture_scroll: bool = False,
         timeout: float = 30.0,
     ) -> dict:
-        """Run a page operation (list/read/screenshot/snapshot/act/locate/set_bounds/reload/navigate/clear_viewport) in the session thread.
+        """Run a page operation in the session thread.
 
         Same threading constraint as run_probe: the session loop owns the
         Playwright context, so operations go through the work queue.
@@ -233,6 +258,9 @@ class SessionManager:
             "reload",
             "navigate",
             "clear_viewport",
+            "recorder_start",
+            "recorder_poll",
+            "recorder_stop",
         }:
             raise SessionError(f"未知页面操作: {op}")
         with self._lock:
@@ -249,6 +277,7 @@ class SessionManager:
                 "return_snapshot": return_snapshot,
                 "bounds": bounds,
                 "url": url,
+                "capture_scroll": capture_scroll,
                 "event": threading.Event(),
                 "result": None,
             }
@@ -262,7 +291,7 @@ class SessionManager:
 
     def _run_session(self, profile: dict, session: dict[str, Any]) -> None:
         try:
-            proxy_server = self._start_proxy(profile)
+            proxy_server = self._start_proxy(profile, session)
             # Resolved after the proxy exists so the lookup exits the same way
             # the browser will, and before the launch kwargs are built so the
             # session picks up the timezone rather than the stored one.
@@ -282,6 +311,11 @@ class SessionManager:
                 if app_url and initial_bounds is not None:
                     pref_kwargs["window_bounds"] = initial_bounds
                 write_native_preferences(self._profile_dir(profile), **pref_kwargs)
+                if self._global_library is not None:
+                    try:
+                        self._global_library.sync_bookmarks_to_profile(self._profile_dir(profile))
+                    except Exception:  # noqa: BLE001 - best-effort bookmark sync
+                        pass
             closer = None
             skip_maximize = bool(session.get("skip_maximize"))
             headless = bool(session.get("headless"))
@@ -303,10 +337,7 @@ class SessionManager:
             else:
                 # Camoufox is Firefox: MV3 Chromium extensions do not apply.
                 if kernel in {"chrome", "chromium"}:
-                    ext_dir = ",".join(
-                        [self._extension_dir(profile)]
-                        + user_extension_dirs(self.data_root, profile["id"])
-                    )
+                    ext_dir = ",".join(self._collect_extension_dirs(profile))
                 else:
                     ext_dir = None
                 if app_url or headless:
@@ -387,6 +418,47 @@ class SessionManager:
                         pass
 
                 context.on("page", _on_new_page)
+
+                def _on_response(response: Any) -> None:
+                    try:
+                        req = getattr(response, "request", None)
+                        rtype = str(getattr(req, "resource_type", "") or "").lower()
+                        headers = getattr(response, "headers", None) or {}
+                        ctype = str(headers.get("content-type") or "").lower()
+                        if "text/event-stream" in ctype:
+                            return
+                        if rtype not in {"xhr", "fetch"} and "application/json" not in ctype:
+                            return
+                        preview = ""
+                        try:
+                            clen = int(headers.get("content-length") or 0)
+                        except (TypeError, ValueError):
+                            clen = 0
+                        # Only read bounded JSON bodies so streaming/large responses
+                        # never stall the Playwright session thread.
+                        if "json" in ctype and 0 < clen <= 262144:
+                            try:
+                                preview = response.text()[:3000]
+                            except Exception:  # noqa: BLE001
+                                preview = ""
+                        entry = {
+                            "timestamp": _now_iso(),
+                            "method": str(getattr(req, "method", "GET") or "GET"),
+                            "url": str(getattr(response, "url", "") or "")[:500],
+                            "status": int(getattr(response, "status", 0) or 0),
+                            "resource_type": rtype or "other",
+                            "content_type": ctype[:100],
+                            "body_preview": preview,
+                        }
+                        with self._lock:
+                            session["network_log"].append(entry)
+                    except Exception:  # noqa: BLE001 - never crash session listener
+                        pass
+
+                try:
+                    context.on("response", _on_response)
+                except Exception:  # noqa: BLE001
+                    pass
             cdp = None
             is_chromium = kernel in {"cloak", "chrome", "chromium"}
             try:
@@ -635,6 +707,7 @@ class SessionManager:
             "stopped_at": session["stopped_at"],
             "error": session["error"],
             "cdp_endpoint": f"http://127.0.0.1:{port}" if port else None,
+            "failover": session.get("failover"),
         }
 
     def profile_dir(self, profile_id: str) -> Path:
@@ -750,8 +823,7 @@ class SessionManager:
         # silently disables any extension the user loads afterwards
         # (developer-mode unpacked or imported). The except flag must never
         # be present or user extensions die.
-        ext_dirs = [self._extension_dir(profile)]
-        ext_dirs += user_extension_dirs(self.data_root, profile["id"])
+        ext_dirs = self._collect_extension_dirs(profile)
         args.append(f"--load-extension={','.join(ext_dirs)}")
         proxy = profile.get("proxy")
         if proxy_server:
@@ -817,7 +889,21 @@ class SessionManager:
             return None
         return f"{proxy['type']}://{proxy['host']}:{proxy['port']}"
 
-    def _start_proxy(self, profile: dict) -> str | None:
+    def _collect_extension_dirs(self, profile: dict) -> list[str]:
+        dirs = [self._extension_dir(profile)]
+        seen = set(dirs)
+        for path in user_extension_dirs(self.data_root, profile["id"]):
+            if path not in seen:
+                seen.add(path)
+                dirs.append(path)
+        if self._global_library is not None:
+            for path in self._global_library.matching_extension_dirs(profile):
+                if path not in seen:
+                    seen.add(path)
+                    dirs.append(path)
+        return dirs
+
+    def _start_proxy(self, profile: dict, session: dict[str, Any] | None = None) -> str | None:
         if not profile.get("proxy_enabled") or profile.get("proxy_mode") != "mihomo":
             return None
         if self._proxy_manager is None:
@@ -832,6 +918,20 @@ class SessionManager:
             profile.get("proxy_node"),
             cn_direct=profile.get("cn_direct", True),
         )
+        if profile.get("proxy_auto_failover") and hasattr(self._proxy_manager, "ensure_healthy_node"):
+            try:
+                info = self._proxy_manager.ensure_healthy_node(
+                    handle,
+                    nodes,
+                    profile.get("proxy_node"),
+                    region_hint=profile.get("proxy_region"),
+                )
+                if session is not None and info.get("failed_over"):
+                    with self._lock:
+                        session["failover"] = info
+            except Exception as exc:
+                self._stop_proxy(profile["id"])
+                raise SessionError(str(exc)) from exc
         return f"socks5://127.0.0.1:{handle.mixed_port}"
 
     def _stop_proxy(self, profile_id: str) -> None:

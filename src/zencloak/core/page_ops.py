@@ -8,6 +8,103 @@ from urllib.parse import urlsplit
 
 from .health import PROBE_JS
 
+RECORDER_START_JS = r"""(opts) => {
+  const captureScroll = Boolean(opts && opts.captureScroll);
+  if (window.__zcRecCleanup) {
+    try { window.__zcRecCleanup(); } catch (_) {}
+  }
+  window.__zcRecordedSteps = [];
+  const cssEscape = (s) => (window.CSS && CSS.escape) ? CSS.escape(s) : String(s).replace(/([^\w-])/g, '\\$1');
+  const buildSelector = (el) => {
+    if (!el || el.nodeType !== 1) return '';
+    if (el.id) return '#' + cssEscape(el.id);
+    const tid = el.getAttribute && el.getAttribute('data-testid');
+    if (tid) return `[data-testid="${tid.replace(/"/g, '\\"')}"]`;
+    const dtest = el.getAttribute && el.getAttribute('data-test');
+    if (dtest) return `[data-test="${dtest.replace(/"/g, '\\"')}"]`;
+    const name = el.getAttribute && el.getAttribute('name');
+    if (name && ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(el.tagName)) {
+      return `${el.tagName.toLowerCase()}[name="${name.replace(/"/g, '\\"')}"]`;
+    }
+    const aria = el.getAttribute && el.getAttribute('aria-label');
+    if (aria) return `${el.tagName.toLowerCase()}[aria-label="${aria.replace(/"/g, '\\"')}"]`;
+    const parts = [];
+    let cur = el;
+    for (let depth = 0; cur && cur.nodeType === 1 && depth < 4; depth++) {
+      let part = cur.tagName.toLowerCase();
+      if (cur.id) { parts.unshift('#' + cssEscape(cur.id)); break; }
+      const parent = cur.parentElement;
+      if (parent) {
+        const sibs = Array.from(parent.children).filter((c) => c.tagName === cur.tagName);
+        if (sibs.length > 1) part += `:nth-of-type(${sibs.indexOf(cur) + 1})`;
+      }
+      parts.unshift(part);
+      cur = parent;
+    }
+    return parts.join(' > ');
+  };
+  const pushStep = (step) => {
+    if (!Array.isArray(window.__zcRecordedSteps)) window.__zcRecordedSteps = [];
+    if (window.__zcRecordedSteps.length >= 200) window.__zcRecordedSteps.shift();
+    window.__zcRecordedSteps.push(step);
+  };
+  const onClick = (ev) => {
+    const target = ev.target && ev.target.closest ? (ev.target.closest('button,a,input,select,textarea,[role="button"],[onclick]') || ev.target) : ev.target;
+    const sel = buildSelector(target);
+    if (sel) pushStep({ action: 'click', selector: sel });
+  };
+  const onChange = (ev) => {
+    const el = ev.target;
+    if (!el || !['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return;
+    if (el.type === 'password') return;
+    const sel = buildSelector(el);
+    if (sel) pushStep({ action: 'fill', selector: sel, value: String(el.value || '') });
+  };
+  const onKeyDown = (ev) => {
+    if (ev.key === 'Enter') {
+      const sel = buildSelector(ev.target);
+      pushStep(sel ? { action: 'press', selector: sel, key: 'Enter' } : { action: 'press', key: 'Enter' });
+    }
+  };
+  let lastScrollAt = 0;
+  let lastScrollY = window.scrollY || 0;
+  const onScroll = () => {
+    if (!captureScroll) return;
+    const now = Date.now();
+    if (now - lastScrollAt < 500) return;
+    const dy = Math.round((window.scrollY || 0) - lastScrollY);
+    if (Math.abs(dy) < 40) return;
+    lastScrollAt = now;
+    lastScrollY = window.scrollY || 0;
+    pushStep({ action: 'scroll', dy });
+  };
+  document.addEventListener('click', onClick, true);
+  document.addEventListener('change', onChange, true);
+  document.addEventListener('keydown', onKeyDown, true);
+  if (captureScroll) window.addEventListener('scroll', onScroll, { passive: true });
+  window.__zcRecCleanup = () => {
+    document.removeEventListener('click', onClick, true);
+    document.removeEventListener('change', onChange, true);
+    document.removeEventListener('keydown', onKeyDown, true);
+    if (captureScroll) window.removeEventListener('scroll', onScroll);
+  };
+  return { ok: true };
+}"""
+
+RECORDER_POLL_JS = r"""() => {
+  const steps = Array.isArray(window.__zcRecordedSteps) ? window.__zcRecordedSteps.splice(0) : [];
+  return { ok: true, installed: Boolean(window.__zcRecCleanup), steps, url: location.href };
+}"""
+
+RECORDER_STOP_JS = r"""() => {
+  const steps = Array.isArray(window.__zcRecordedSteps) ? window.__zcRecordedSteps.splice(0) : [];
+  if (window.__zcRecCleanup) {
+    try { window.__zcRecCleanup(); } catch (_) {}
+    window.__zcRecCleanup = null;
+  }
+  return { ok: true, steps, url: location.href };
+}"""
+
 
 def execute_probe(
     context: Any,
@@ -109,6 +206,16 @@ def run_page_steps(
                 )
             else:
                 page.wait_for_timeout(min(max(ms, 100), 10000))
+        elif action == "scroll":
+            dx = int(step.get("dx") or 0)
+            dy = int(step.get("dy") or 400)
+            try:
+                if hasattr(page, "mouse") and hasattr(page.mouse, "wheel"):
+                    page.mouse.wheel(dx, dy)
+                else:
+                    page.evaluate("([x, y]) => window.scrollBy(x, y)", [dx, dy])
+            except Exception:  # noqa: BLE001
+                page.evaluate("([x, y]) => window.scrollBy(x, y)", [dx, dy])
         elif action == "snapshot":
             snapshot_text = page.locator("body").aria_snapshot()[:max_chars]
         else:
@@ -181,6 +288,16 @@ def execute_page_op(
                 raise error_cls("仅支持 http/https URL")
             page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
             return {"ok": True, "url": page.url}
+        if op == "recorder_start":
+            capture_scroll = bool(item.get("capture_scroll", False))
+            res = page.evaluate(RECORDER_START_JS, {"captureScroll": capture_scroll})
+            return {"ok": True, "url": page.url, **(res if isinstance(res, dict) else {})}
+        if op == "recorder_poll":
+            res = page.evaluate(RECORDER_POLL_JS)
+            return res if isinstance(res, dict) else {"ok": True, "steps": []}
+        if op == "recorder_stop":
+            res = page.evaluate(RECORDER_STOP_JS)
+            return res if isinstance(res, dict) else {"ok": True, "steps": []}
         if op == "clear_viewport":
             if hasattr(context, "new_cdp_session"):
                 cdp = context.new_cdp_session(page)

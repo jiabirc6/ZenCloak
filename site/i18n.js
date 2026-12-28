@@ -21,10 +21,10 @@
     "nav-opensource": "Open source",
     "nav-docs": "Docs",
     "btn-download": "Download",
-    "btn-download-hero": "Download v0.11.0",
+    "btn-download-hero": "Download v0.12.0",
     "btn-how": "How it works",
 
-    "hero-badge": "v0.11.0 · Per-AI allowlists, human takeover, Mini-RPA scheduler & in-app updater →",
+    "hero-badge": "v0.12.0 · Global extensions, 2FA TOTP, Cookie Robot, encrypted NAS/WebDAV sync & synchronizer →",
     "hero-h1": "Every identity,<br>its own browser.",
     "hero-sub": "One profile, one real, isolated browser. Powered by CloakBrowser & official Chrome, 2/4 split-screen workspace, and local + remote MCP so AI agents can work silently in the background.",
 

@@ -285,13 +285,23 @@ function renderProfileList() {
     const tags = (profile.tags || [])
       .map((tag) => `<span class="ptag">${escapeHtml(tag)}</span>`)
       .join("");
+    const acctMap = {
+      normal: ["正常", "ok"],
+      verify: ["待验证", "warn"],
+      limited: ["受限", "warn"],
+      banned: ["封禁", "bad"],
+    };
+    const acctInfo = acctMap[profile.account_status || ""];
+    const acctPill = acctInfo
+      ? `<span class="acct-pill acct-${acctInfo[1]}">${acctInfo[0]}</span>`
+      : "";
     const safeId = escapeHtml(profile.id);
     const safeColor = escapeHtml(profile.color || "#0f766e");
     const safeStatus = escapeHtml(status.status || "stopped");
     item.innerHTML = `
       <input type="checkbox" class="profile-check" data-profile-id="${safeId}" aria-label="选择档案">
       <span class="pcolor" style="background:${safeColor}"></span>
-      <span class="pname"><span class="pindex">${numBadge}</span>${escapeHtml(profile.name)}<small class="pmeta">指纹 ${escapeHtml(profile.seed)}${escapeHtml(memText)}</small>${
+      <span class="pname"><span class="pindex">${numBadge}</span>${escapeHtml(profile.name)}${acctPill}<small class="pmeta">指纹 ${escapeHtml(profile.seed)}${escapeHtml(memText)}</small>${
         tags ? `<span class="ptags">${tags}</span>` : ""
       }</span>
       <span role="button" tabindex="0" class="fav-btn${profile.favorite ? " active" : ""}" title="${profile.favorite ? "取消常用置顶" : "设为常用置顶"}" aria-label="常用置顶">${profile.favorite ? "★" : "☆"}</span>
@@ -451,10 +461,12 @@ function renderForm() {
   $("exportBtn").disabled = !hasProfile;
   $("downloadsBtn").disabled = !hasProfile;
   $("clearCacheBtn").disabled = !hasProfile;
+  if ($("cookieRobotBtn")) $("cookieRobotBtn").disabled = !hasProfile;
   if (!profile) {
     $("profileForm").reset();
     $("colorPicker").innerHTML = "";
     $("statusBadge").textContent = "已停止";
+    if (typeof syncProfileTotpUI === "function") syncProfileTotpUI(null);
     formDirty = false;
     return;
   }
@@ -462,6 +474,8 @@ function renderForm() {
   $("startUrl").value = profile.start_url || "";
   $("notes").value = profile.notes || "";
   $("tags").value = (profile.tags || []).join(", ");
+  if ($("accountStatus")) $("accountStatus").value = profile.account_status || "";
+  if (typeof syncProfileTotpUI === "function") syncProfileTotpUI(profile);
   $("kernel").value = profile.kernel === "chromium" ? "chrome" : (profile.kernel || "cloak");
   $("seed").value = profile.seed;
   $("timezone").value = profile.timezone;
@@ -505,6 +519,7 @@ function renderForm() {
   $("proxyUsername").value = proxy ? proxy.username || "" : "";
   $("proxyPassword").value = proxy ? proxy.password || "" : "";
   $("proxyRotationUrl").value = profile.proxy_rotation_url || "";
+  if ($("proxyAutoFailover")) $("proxyAutoFailover").checked = Boolean(profile.proxy_auto_failover);
   renderColorSwatches(profile.color || PALETTE[0]);
   setProxyEnabled(Boolean(proxy));
   formDirty = false;
@@ -982,6 +997,13 @@ async function loadSessions() {
     updateProfileStatuses();
     renderSessionControls();
     if (typeof pollRemoteTakeovers === "function") pollRemoteTakeovers();
+    if (
+      typeof pollWindowSyncStatus === "function" &&
+      $("wsViewGrid") &&
+      !$("wsViewGrid").hidden
+    ) {
+      pollWindowSyncStatus();
+    }
     const sig = JSON.stringify(
       state.sessions.map((s) => [s.profile_id, s.status, s.error || ""])
     );
@@ -1194,6 +1216,8 @@ function readForm() {
     color: state.selectedColor,
     notes: $("notes").value,
     favorite: Boolean(current && current.favorite),
+    account_status: $("accountStatus") ? $("accountStatus").value : "",
+    totp_secret: $("totpSecretInput") ? $("totpSecretInput").value.trim() || null : null,
     tags: parseTagInput($("tags").value),
     kernel: $("kernel").value,
     seed: Number($("seed").value),
@@ -1211,6 +1235,7 @@ function readForm() {
     proxy_region: builtinProxy ? $("proxyRegion").value || null : null,
     proxy_node: builtinProxy ? getNodeValue() || null : null,
     proxy_rotation_url: $("proxyRotationUrl").value.trim() || null,
+    proxy_auto_failover: Boolean($("proxyAutoFailover") && $("proxyAutoFailover").checked),
     proxy: proxyEnabled
       ? {
           type: $("proxyType").value,
@@ -1765,6 +1790,9 @@ function openSettingsModal() {
   if (typeof loadRemoteMcpSettings === "function") loadRemoteMcpSettings();
   if (typeof loadRemoteMcpLogs === "function") loadRemoteMcpLogs();
   if (typeof loadScheduledTasks === "function") loadScheduledTasks();
+  if (typeof loadGlobalExtensions === "function") loadGlobalExtensions();
+  if (typeof loadGlobalBookmarks === "function") loadGlobalBookmarks();
+  if (typeof loadSyncConfig === "function") loadSyncConfig();
 }
 
 async function runBackup() {
@@ -2054,6 +2082,7 @@ function bindEvents() {
       }
     });
   }
+  if (typeof bindExtraEvents === "function") bindExtraEvents();
   $("quitBtn").addEventListener("click", quitApp);
   $("recycleBackBtn").addEventListener("click", hideRecycleBin);
   $("profileForm").addEventListener("input", markFormDirty);
@@ -2144,6 +2173,12 @@ function bindEvents() {
     if (event.key === "Escape" && !$("proxyUriModal").hidden) $("proxyUriModal").hidden = true;
     if (event.key === "Escape" && !$("proxyTrafficModal").hidden) $("proxyTrafficModal").hidden = true;
     if (event.key === "Escape" && !$("settingsModal").hidden) $("settingsModal").hidden = true;
+    if (event.key === "Escape" && $("cookieRobotModal") && !$("cookieRobotModal").hidden && typeof closeCookieRobotModal === "function") {
+      closeCookieRobotModal();
+    }
+    if (event.key === "Escape" && $("shotPreviewModal") && !$("shotPreviewModal").hidden) {
+      $("shotPreviewModal").hidden = true;
+    }
   });
 
   for (const tab of document.querySelectorAll(".tab")) {

@@ -13,12 +13,13 @@ from urllib.parse import urlsplit
 
 from cloakbrowser.config import get_binary_path, get_effective_version
 from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from zencloak import __version__
 from zencloak.core.backup import BackupError, create_backup, restore_backup
 from zencloak.core.consistency import ConsistencyError, check_consistency, lookup_ip_geo
+from zencloak.core.cookie_robot import COOKIE_ROBOT_PRESETS, CookieRobotRunner
 from zencloak.core.cookies import (
     CookieError,
     cookies_to_json,
@@ -35,6 +36,7 @@ from zencloak.core.extensions import (
     remove_user_extension,
 )
 from zencloak.core.fingerprint import clone_local_profile_draft, default_profile_draft
+from zencloak.core.global_library import GlobalLibraryStore
 from zencloak.core.health import build_report
 from zencloak.core.launchers import KERNELS, kernel_availability
 from zencloak.core.mihomo import MihomoError, ProxyManager
@@ -45,6 +47,9 @@ from zencloak.core.remote_mcp import RemoteMcpRuntime
 from zencloak.core.scheduler import TaskScheduler
 from zencloak.core.sessions import SessionError, SessionManager
 from zencloak.core.shutdown import spawn_hard_exit
+from zencloak.core.sync import SyncError, SyncManager
+from zencloak.core.synchronizer import WindowSynchronizer
+from zencloak.core.totp import generate_totp
 from zencloak.core.updater import GITHUB_RELEASES_PAGE, UpdateChecker, is_allowed_release_url
 from zencloak.core.window import collect_profile_memory
 from zencloak.core.workspace import WorkspaceManager, WorkspaceStore
@@ -96,6 +101,12 @@ def create_app(
     app.state.show_window = None
     checker = update_checker or UpdateChecker()
     app.state.update_checker = checker
+    global_library = getattr(sessions, "_global_library", None) or GlobalLibraryStore(store.root)
+    if getattr(sessions, "_global_library", None) is None and hasattr(sessions, "_global_library"):
+        sessions._global_library = global_library
+    app.state.global_library = global_library
+    sync_manager = SyncManager(store.root)
+    app.state.sync_manager = sync_manager
 
     def proxy_root() -> Path:
         return store.data_dir / "proxy"
@@ -157,21 +168,36 @@ def create_app(
             raise HTTPException(status_code=500, detail=f"无法打开浏览器: {exc}") from exc
         return {"ok": True, "url": url}
 
+    def _public_profile(profile: dict) -> dict:
+        """Expose profile to UI with TOTP key redacted while keeping ``has_totp``."""
+        has_totp = bool(profile.get("totp_key") or profile.get("has_totp"))
+        return {**profile, "totp_key": None, "has_totp": has_totp}
+
+    def _normalize_totp_input(payload: dict[str, Any]) -> dict[str, Any]:
+        clean = dict(payload)
+        if "totp_secret" in clean:
+            val = clean.pop("totp_secret")
+            if "totp_key" not in clean:
+                clean["totp_key"] = val
+        return clean
+
     @app.get("/api/profiles")
     def list_profiles() -> list[dict]:
-        return store.list_profiles()
+        return [_public_profile(p) for p in store.list_profiles()]
 
     @app.post("/api/profiles")
     def create_profile(payload: dict[str, Any]) -> dict:
         try:
-            return store.create_profile({**default_profile_draft(), **payload})
+            return _public_profile(
+                store.create_profile({**default_profile_draft(), **_normalize_totp_input(payload)})
+            )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/profiles/import")
     def import_profile(payload: dict[str, Any]) -> dict:
         try:
-            return store.create_profile(payload)
+            return _public_profile(store.create_profile(_normalize_totp_input(payload)))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -183,21 +209,34 @@ def create_app(
         draft = clone_local_profile_draft(name=name)
         if create:
             try:
-                return store.create_profile(draft)
+                return _public_profile(store.create_profile(draft))
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
         return draft
 
     @app.get("/api/profiles/{profile_id}")
     def get_profile(profile_id: str) -> dict:
-        return profile_or_404(profile_id)
+        return _public_profile(profile_or_404(profile_id))
+
+    @app.get("/api/profiles/{profile_id}/totp")
+    def get_profile_totp(profile_id: str) -> dict:
+        profile = profile_or_404(profile_id)
+        secret = profile.get("totp_key")
+        if not secret:
+            raise HTTPException(status_code=404, detail="该档案尚未配置 2FA 密钥")
+        try:
+            return generate_totp(secret)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     def _sanitize_profile_for_export(profile: dict) -> dict:
-        """Strip plaintext proxy password before exporting a profile JSON."""
+        """Strip plaintext proxy password and 2FA key before exporting a profile JSON."""
         copy = dict(profile)
         proxy = copy.get("proxy")
         if isinstance(proxy, dict) and proxy.get("password"):
             copy["proxy"] = {**proxy, "password": ""}
+        copy["totp_key"] = None
+        copy["has_totp"] = False
         return copy
 
     @app.get("/api/profiles/{profile_id}/export")
@@ -232,7 +271,7 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if duplicated is None:
             raise HTTPException(status_code=404, detail="档案不存在")
-        return duplicated
+        return _public_profile(duplicated)
 
     @app.post("/api/profiles/{profile_id}/open-downloads")
     def open_profile_downloads(profile_id: str) -> dict:
@@ -518,14 +557,22 @@ def create_app(
 
     @app.put("/api/profiles/{profile_id}")
     def update_profile(profile_id: str, payload: dict[str, Any]) -> dict:
-        profile_or_404(profile_id)
+        existing = profile_or_404(profile_id)
+        patch = _normalize_totp_input(payload)
+        clear_totp = bool(patch.pop("clear_totp", False))
+        patch.pop("has_totp", None)
+        if clear_totp:
+            patch["totp_key"] = None
+        elif "totp_key" in patch and not patch["totp_key"]:
+            # Preserve existing encrypted 2FA key when UI submits blank/null
+            patch["totp_key"] = existing.get("totp_key")
         try:
-            updated = store.update_profile(profile_id, payload)
+            updated = store.update_profile(profile_id, patch)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if updated is None:
             raise HTTPException(status_code=404, detail="档案不存在")
-        return updated
+        return _public_profile(updated)
 
     @app.delete("/api/profiles/{profile_id}")
     def delete_profile(profile_id: str) -> Response:
@@ -541,7 +588,7 @@ def create_app(
 
     @app.get("/api/recycle-bin")
     def list_recycle_bin() -> list[dict]:
-        return store.list_recycle_bin()
+        return [_public_profile(p) for p in store.list_recycle_bin()]
 
     @app.post("/api/recycle-bin/{profile_id}/restore")
     def restore_profile(profile_id: str) -> dict:
@@ -551,7 +598,7 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if restored is None:
             raise HTTPException(status_code=404, detail="回收站中没有该档案")
-        return restored
+        return _public_profile(restored)
 
     @app.delete("/api/recycle-bin/{profile_id}")
     def permanent_delete_profile(profile_id: str) -> Response:
@@ -995,7 +1042,7 @@ def create_app(
         updated = store.update_profile(profile_id, {"timezone": suggested})
         if updated is None:
             raise HTTPException(status_code=404, detail="档案不存在")
-        return {"ok": True, "timezone": suggested, "profile": updated}
+        return {"ok": True, "timezone": suggested, "profile": _public_profile(updated)}
 
     def _geo_for_health(profile: dict) -> dict | None:
         """Egress geo for the health report; None when it cannot be resolved."""
@@ -1271,7 +1318,7 @@ def create_app(
         if updated is None:
             raise HTTPException(status_code=404, detail="档案不存在")
         running = sessions.status(profile_id).get("status") in {"launching", "running"}
-        return {"profile": updated, "restart_required": running}
+        return {"profile": _public_profile(updated), "restart_required": running}
 
     @app.post("/api/window/show")
     def show_window() -> dict:
@@ -1314,6 +1361,19 @@ def create_app(
             return None
         return profile.get("name") if isinstance(profile, dict) else None
 
+    def _session_network_responses(
+        profile_id: str, url_filter: str = "", limit: int = 20
+    ) -> list[dict[str, Any]]:
+        profile_or_404(profile_id)
+        if not hasattr(sessions, "get_network_responses"):
+            return []
+        try:
+            return sessions.get_network_responses(
+                profile_id, url_filter=url_filter, limit=limit
+            )
+        except SessionError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     remote_mcp = RemoteMcpRuntime(
         data_dir=store.data_dir,
         handlers={
@@ -1330,6 +1390,8 @@ def create_app(
             "act_page": session_page_act,
             "fingerprint_health_check": session_health_check,
             "check_consistency": session_consistency,
+            "get_network_responses": _session_network_responses,
+            "get_totp_code": get_profile_totp,
         },
         resolve_profile_name=_resolve_profile_name,
     )
@@ -1348,6 +1410,300 @@ def create_app(
         resolve_profile_name=_resolve_profile_name,
     )
     app.state.task_scheduler = task_scheduler
+
+    cookie_robot = CookieRobotRunner(
+        handlers={
+            "list_sessions": list_sessions,
+            "launch_session": launch_session,
+            "stop_session": stop_session,
+            "open_url": open_session_url,
+            "act_page": session_page_act,
+        }
+    )
+    app.state.cookie_robot = cookie_robot
+
+    def _recorder_start_handler(profile_id: str, index: int = 0, capture_scroll: bool = False) -> dict:
+        profile_or_404(profile_id)
+        try:
+            return sessions.run_page_op(
+                profile_id,
+                op="recorder_start",
+                index=index,
+                capture_scroll=capture_scroll,
+            )
+        except SessionError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    def _recorder_poll_handler(profile_id: str, index: int = 0) -> dict:
+        profile_or_404(profile_id)
+        try:
+            return sessions.run_page_op(profile_id, op="recorder_poll", index=index)
+        except SessionError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    def _recorder_stop_handler(profile_id: str, index: int = 0) -> dict:
+        profile_or_404(profile_id)
+        try:
+            return sessions.run_page_op(profile_id, op="recorder_stop", index=index)
+        except SessionError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    synchronizer = WindowSynchronizer(
+        handlers={
+            "recorder_start": _recorder_start_handler,
+            "recorder_poll": _recorder_poll_handler,
+            "recorder_stop": _recorder_stop_handler,
+            "act_page": session_page_act,
+        }
+    )
+    app.state.synchronizer = synchronizer
+
+    # ---------- Feature 1: Global Extensions & Bookmark Templates ----------
+    @app.get("/api/global-extensions")
+    def list_global_extensions() -> dict:
+        return {"extensions": global_library.list_extensions()}
+
+    @app.post("/api/global-extensions/pick-dir")
+    def pick_global_extension_dir() -> dict:
+        try:
+            chosen = ask_directory(title="选择全局未打包扩展目录")
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=500, detail=f"无法打开目录选择框: {exc}") from exc
+        return {"cancelled": not chosen, "path": chosen or None}
+
+    @app.post("/api/global-extensions/pick-file")
+    def pick_global_extension_file() -> dict:
+        try:
+            chosen = ask_open_file(
+                title="选择全局 .crx 扩展安装包",
+                filetypes=[("Chrome 扩展安装包", "*.crx"), ("所有文件", "*.*")],
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=500, detail=f"无法打开文件选择框: {exc}") from exc
+        return {"cancelled": not chosen, "path": chosen or None}
+
+    @app.post("/api/global-extensions/import")
+    def import_global_extension(payload: dict[str, Any]) -> dict:
+        source = str((payload or {}).get("path") or "").strip()
+        if not source:
+            raise HTTPException(status_code=400, detail="请先选择扩展目录或 .crx 文件")
+        try:
+            item = global_library.import_extension(
+                source,
+                scope=str((payload or {}).get("scope") or "all"),
+                tags=(payload or {}).get("tags"),
+                store_id=(payload or {}).get("store_id"),
+            )
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"extension": item, "extensions": global_library.list_extensions()}
+
+    @app.patch("/api/global-extensions/{ext_id}")
+    def update_global_extension(ext_id: str, payload: dict[str, Any]) -> dict:
+        try:
+            item = global_library.update_extension(
+                ext_id,
+                enabled=payload["enabled"] if "enabled" in payload else None,
+                scope=payload["scope"] if "scope" in payload else None,
+                tags=payload["tags"] if "tags" in payload else None,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="全局扩展不存在") from exc
+        return {"extension": item, "extensions": global_library.list_extensions()}
+
+    @app.delete("/api/global-extensions/{ext_id}")
+    def delete_global_extension(ext_id: str) -> dict:
+        try:
+            global_library.remove_extension(ext_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="全局扩展不存在") from exc
+        return {"ok": True, "extensions": global_library.list_extensions()}
+
+    @app.get("/api/global-bookmarks")
+    def get_global_bookmarks() -> dict:
+        return {"bookmarks": global_library.get_bookmarks()}
+
+    @app.put("/api/global-bookmarks")
+    def put_global_bookmarks(payload: dict[str, Any]) -> dict:
+        try:
+            items = global_library.set_bookmarks((payload or {}).get("bookmarks") or [])
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"bookmarks": items}
+
+    # ---------- Feature 3: Cookie Robot ----------
+    @app.get("/api/cookie-robot/presets")
+    def list_cookie_robot_presets() -> dict:
+        return {"presets": COOKIE_ROBOT_PRESETS}
+
+    @app.get("/api/profiles/{profile_id}/cookie-robot/status")
+    def get_cookie_robot_status(profile_id: str) -> dict:
+        profile_or_404(profile_id)
+        return cookie_robot.status(profile_id)
+
+    @app.post("/api/profiles/{profile_id}/cookie-robot/start")
+    def start_cookie_robot(profile_id: str, payload: dict[str, Any] | None = None) -> dict:
+        profile_or_404(profile_id)
+        body = payload or {}
+        try:
+            return cookie_robot.start(
+                profile_id,
+                urls=body.get("urls"),
+                preset=body.get("preset"),
+                dwell_seconds=int(body.get("dwell_seconds") or 8),
+                scrolls=int(body.get("scrolls") or 3),
+                headless=bool(body.get("headless", True)),
+                auto_stop=bool(body.get("auto_stop", True)),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/profiles/{profile_id}/cookie-robot/stop")
+    def stop_cookie_robot(profile_id: str) -> dict:
+        profile_or_404(profile_id)
+        return cookie_robot.stop(profile_id)
+
+    # ---------- Feature 4: Multi-Device Encrypted Sync ----------
+    @app.get("/api/sync/config")
+    def get_sync_config() -> dict:
+        return sync_manager.get_public_config()
+
+    @app.put("/api/sync/config")
+    def put_sync_config(payload: dict[str, Any]) -> dict:
+        try:
+            return sync_manager.update_config(payload or {})
+        except SyncError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/sync/pick-folder")
+    def pick_sync_folder() -> dict:
+        try:
+            chosen = ask_directory(title="选择加密同步目录（本地 / NAS 共享文件夹）")
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=500, detail=f"无法打开目录选择框: {exc}") from exc
+        return {"cancelled": not chosen, "path": chosen or None}
+
+    @app.get("/api/sync/status")
+    def get_sync_status() -> dict:
+        try:
+            return sync_manager.remote_status()
+        except SyncError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/sync/push")
+    def push_sync(payload: dict[str, Any] | None = None) -> dict:
+        body = payload or {}
+        running = [
+            s["profile_id"]
+            for s in (sessions.status() or [])
+            if isinstance(s, dict) and s.get("status") in {"launching", "running", "stopping"}
+        ]
+        try:
+            return sync_manager.push(
+                passphrase=body.get("passphrase"),
+                include_data=body.get("include_data"),
+                running_ids=running,
+            )
+        except SyncError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/sync/pull")
+    def pull_sync(payload: dict[str, Any] | None = None) -> dict:
+        body = payload or {}
+        running = [
+            s["profile_id"]
+            for s in (sessions.status() or [])
+            if isinstance(s, dict) and s.get("status") in {"launching", "running", "stopping"}
+        ]
+        try:
+            return sync_manager.pull(
+                passphrase=body.get("passphrase"),
+                overwrite=bool(body.get("overwrite", False)),
+                running_ids=running,
+            )
+        except SyncError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # ---------- Feature 5 & 6: Action Recorder & Network Responses ----------
+    @app.post("/api/sessions/{profile_id}/recorder/start")
+    def start_session_recorder(profile_id: str, payload: dict[str, Any] | None = None) -> dict:
+        body = payload or {}
+        try:
+            idx = int(body.get("index") or 0)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="index 必须是整数") from exc
+        return _recorder_start_handler(
+            profile_id,
+            index=idx,
+            capture_scroll=bool(body.get("capture_scroll", False)),
+        )
+
+    @app.post("/api/sessions/{profile_id}/recorder/stop")
+    def stop_session_recorder(profile_id: str, payload: dict[str, Any] | None = None) -> dict:
+        body = payload or {}
+        try:
+            idx = int(body.get("index") or 0)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="index 必须是整数") from exc
+        return _recorder_stop_handler(profile_id, index=idx)
+
+    @app.get("/api/sessions/{profile_id}/network")
+    def list_session_network(
+        profile_id: str, url_filter: str = "", limit: int = 20
+    ) -> dict:
+        return {
+            "items": _session_network_responses(
+                profile_id, url_filter=url_filter, limit=limit
+            )
+        }
+
+    # ---------- Feature 8: Multi-Window Synchronizer ----------
+    @app.get("/api/workspace/sync/status")
+    def get_window_sync_status() -> dict:
+        return synchronizer.status()
+
+    @app.post("/api/workspace/sync/start")
+    def start_window_sync(payload: dict[str, Any]) -> dict:
+        body = payload or {}
+        slaves = body.get("slave_ids")
+        if not isinstance(slaves, list):
+            raise HTTPException(status_code=400, detail="slave_ids 必须是列表")
+        try:
+            return synchronizer.start(
+                master_id=str(body.get("master_id") or ""),
+                slave_ids=slaves,
+                jitter_min_ms=int(body.get("jitter_min_ms") if body.get("jitter_min_ms") is not None else 50),
+                jitter_max_ms=int(body.get("jitter_max_ms") if body.get("jitter_max_ms") is not None else 220),
+            )
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/workspace/sync/stop")
+    def stop_window_sync() -> dict:
+        return synchronizer.stop()
+
+    @app.post("/api/workspace/sync/broadcast")
+    def broadcast_window_sync(payload: dict[str, Any]) -> dict:
+        body = payload or {}
+        pids = body.get("profile_ids")
+        steps = body.get("steps")
+        if not isinstance(pids, list) or not isinstance(steps, list):
+            raise HTTPException(status_code=400, detail="profile_ids 与 steps 必须是列表")
+        try:
+            return synchronizer.broadcast(
+                pids,
+                steps=steps,
+                jitter_min_ms=int(body.get("jitter_min_ms") if body.get("jitter_min_ms") is not None else 50),
+                jitter_max_ms=int(body.get("jitter_max_ms") if body.get("jitter_max_ms") is not None else 220),
+            )
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/remote-mcp/settings")
     def get_remote_mcp_settings() -> dict:
@@ -1425,6 +1781,11 @@ def create_app(
                 ),
                 allow_actions=(
                     payload["allow_actions"] if "allow_actions" in payload else ...
+                ),
+                allow_totp=(
+                    bool(payload["allow_totp"])
+                    if "allow_totp" in payload and payload["allow_totp"] is not None
+                    else None
                 ),
             )
         except ValueError as exc:
@@ -1557,6 +1918,13 @@ def create_app(
             "entries": remote_mcp.audit.read_recent(limit=limit),
             "log_path": str(remote_mcp.audit.log_path),
         }
+
+    @app.get("/api/remote-mcp/logs/shot/{shot_id}")
+    def get_remote_mcp_log_shot(shot_id: str) -> FileResponse:
+        path = remote_mcp.get_audit_shot_path(shot_id)
+        if path is None:
+            raise HTTPException(status_code=404, detail="报错现场截图不存在")
+        return FileResponse(path, media_type="image/png")
 
     @app.post("/api/remote-mcp/logs/open")
     def open_remote_mcp_logs() -> dict:

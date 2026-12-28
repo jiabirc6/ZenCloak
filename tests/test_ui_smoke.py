@@ -581,9 +581,11 @@ def test_settings_tabs_remote_mcp_tokens_and_clone_local_ui():
                 page.wait_for_selector(".remote-mcp-token-name", timeout=5000)
                 assert "UI测试Agent" in page.locator(".remote-mcp-token-name").first.inner_text()
 
-                # 3. Settings modal: switch to Scheduled Tasks tab
+                # 3. Settings modal: switch to Scheduled Tasks & Library/Sync tabs
                 page.locator('.settings-tab[data-settings-tab="tasks"]').click()
                 page.wait_for_selector("#taskCreateBtn", state="visible", timeout=5000)
+                page.locator('.settings-tab[data-settings-tab="library-sync"]').click()
+                page.wait_for_selector("#syncPushBtn", state="visible", timeout=5000)
 
                 assert errors == [], f"JS errors: {errors}"
                 browser.close()

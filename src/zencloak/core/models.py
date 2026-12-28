@@ -20,6 +20,7 @@ from .fingerprint import (
 )
 from .identifiers import ID_PATTERN
 from .proxy_uri import validate_rotation_url
+from .totp import normalize_totp_secret
 
 _SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
 _LOCAL_HOSTS = {"localhost", "127.0.0.1"}
@@ -64,6 +65,9 @@ class Profile(BaseModel):
     color: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
     notes: str = ""
     favorite: bool = False
+    account_status: Literal["", "normal", "verify", "limited", "banned"] = ""
+    totp_key: str | None = None
+    has_totp: bool = False
     # Free-form labels for grouping and filtering the list. Kept as plain
     # strings rather than IDs: there is no tag registry to keep in sync, and a
     # tag that no profile carries simply stops existing.
@@ -85,6 +89,7 @@ class Profile(BaseModel):
     proxy_region: str | None = None
     proxy_node: str | None = None
     proxy_rotation_url: str | None = None
+    proxy_auto_failover: bool = False
     # Built-in mihomo runs in rule mode: mainland domains and private ranges
     # go DIRECT (operating mainland sites from a US exit is slow and a
     # risk-control signal), everything else rides the selected node. Turn
@@ -117,6 +122,16 @@ class Profile(BaseModel):
     @classmethod
     def check_rotation_url(cls, value: str | None) -> str | None:
         return validate_rotation_url(value)
+
+    @field_validator("totp_key")
+    @classmethod
+    def check_totp_key(cls, value: str | None) -> str | None:
+        return normalize_totp_secret(value)
+
+    @model_validator(mode="after")
+    def sync_has_totp(self) -> "Profile":
+        self.has_totp = bool(self.totp_key)
+        return self
 
     @field_validator("kernel", mode="before")
     @classmethod

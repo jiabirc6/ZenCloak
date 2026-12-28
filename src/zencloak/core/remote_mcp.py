@@ -64,6 +64,7 @@ READ_AND_SESSION_TOOLS = frozenset(
         "screenshot_page",
         "snapshot_page",
         "wait_for_selector",
+        "get_network_responses",
         "fingerprint_health_check",
         "batch_health_check",
         "check_consistency",
@@ -71,6 +72,7 @@ READ_AND_SESSION_TOOLS = frozenset(
     }
 )
 ACTION_TOOLS = frozenset({"act_page"})
+TOTP_TOOLS = frozenset({"get_totp_code"})
 LOCAL_ALLOWED_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 _CURRENT_CLIENT: contextvars.ContextVar[dict[str, Any] | None] = (
@@ -265,6 +267,7 @@ class RemoteAuditLogger:
         client_ip: str | None = None,
         client_name: str | None = None,
         token_id: str | None = None,
+        screenshot_id: str | None = None,
     ) -> None:
         entry: dict[str, Any] = {
             "timestamp": _utc_now(),
@@ -280,6 +283,8 @@ class RemoteAuditLogger:
             entry["token_id"] = token_id
         if client_ip:
             entry["client_ip"] = client_ip
+        if screenshot_id:
+            entry["screenshot_id"] = screenshot_id
         if error:
             clean = " ".join(str(error).split())[:200]
             entry["error"] = clean
@@ -389,6 +394,7 @@ class RemoteMcpStore:
                         "last_used_at": item.get("last_used_at"),
                         "allowed_profile_ids": allowed_ids,
                         "allow_actions": allow_actions,
+                        "allow_totp": bool(item.get("allow_totp", False)),
                     }
                 )
         elif loaded.get("token_value") and str(loaded.get("token_storage") or "none") != "none":
@@ -405,6 +411,7 @@ class RemoteMcpStore:
                     "last_used_at": None,
                     "allowed_profile_ids": [],
                     "allow_actions": None,
+                    "allow_totp": False,
                 }
             )
         data["tokens"] = tokens
@@ -426,6 +433,7 @@ class RemoteMcpStore:
             "last_used_at": item.get("last_used_at"),
             "allowed_profile_ids": list(item.get("allowed_profile_ids") or []),
             "allow_actions": item.get("allow_actions"),
+            "allow_totp": bool(item.get("allow_totp", False)),
         }
 
     def get_settings(self) -> dict[str, Any]:
@@ -485,12 +493,13 @@ class RemoteMcpStore:
                     item["name"],
                     list(item.get("allowed_profile_ids") or []),
                     item.get("allow_actions"),
+                    bool(item.get("allow_totp", False)),
                     _decrypt_token(item["storage"], item["value"]),
                 )
                 for item in raw["tokens"]
             ]
         matched: dict[str, Any] | None = None
-        for tid, name, allowed_ids, allow_actions, expected in candidates:
+        for tid, name, allowed_ids, allow_actions, allow_totp, expected in candidates:
             if expected and hmac.compare_digest(expected, provided):
                 matched = {
                     "token": provided,
@@ -498,6 +507,7 @@ class RemoteMcpStore:
                     "client_name": name,
                     "allowed_profile_ids": allowed_ids,
                     "allow_actions": allow_actions,
+                    "allow_totp": allow_totp,
                 }
         return matched
 
@@ -567,6 +577,7 @@ class RemoteMcpStore:
                 "last_used_at": None,
                 "allowed_profile_ids": [],
                 "allow_actions": None,
+                "allow_totp": False,
             }
             raw["tokens"].append(item)
             self._write_raw_unlocked(raw)
@@ -579,6 +590,7 @@ class RemoteMcpStore:
         name: str | None = None,
         allowed_profile_ids: list[str] | None = None,
         allow_actions: Any = ...,
+        allow_totp: bool | None = None,
     ) -> dict[str, Any]:
         with self._lock:
             raw = self._read_raw_unlocked()
@@ -605,6 +617,8 @@ class RemoteMcpStore:
                             item["allow_actions"] = None
                         else:
                             item["allow_actions"] = bool(allow_actions)
+                    if allow_totp is not None:
+                        item["allow_totp"] = bool(allow_totp)
                     self._write_raw_unlocked(raw)
                     break
             else:
@@ -674,6 +688,9 @@ def _redact_profile_for_remote(profile: dict[str, Any]) -> dict[str, Any]:
     if redacted.get("proxy_rotation_url"):
         redacted["proxy_rotation_url"] = None
         redacted["has_proxy_rotation_url"] = True
+    has_totp = bool(redacted.get("totp_key") or redacted.get("has_totp"))
+    redacted["totp_key"] = None
+    redacted["has_totp"] = has_totp
     return redacted
 
 
@@ -748,6 +765,7 @@ class _GatedRemoteMcpASGI:
                 "client_ip": client_ip,
                 "allowed_profile_ids": auth_info.get("allowed_profile_ids") or [],
                 "allow_actions": auth_info.get("allow_actions"),
+                "allow_totp": bool(auth_info.get("allow_totp", False)),
             }
         )
         try:
@@ -770,6 +788,7 @@ class RemoteMcpRuntime:
     ) -> None:
         self.store = RemoteMcpStore(data_dir)
         self.audit = RemoteAuditLogger(Path(data_dir) / "logs" / "remote_mcp_audit.jsonl")
+        self.audit_shots_dir = Path(data_dir) / "logs" / "audit_shots"
         self.limiter = DualRateLimiter(max_requests=rate_limit_per_min, window_seconds=60.0)
         self.tool_timeout_seconds = float(tool_timeout_seconds)
         self._handlers = handlers
@@ -789,6 +808,54 @@ class RemoteMcpRuntime:
 
         self._mcp = self._build_mcp_server()
         self._mcp_asgi = self._mcp.streamable_http_app()
+
+    def get_audit_shot_path(self, shot_id: str) -> Path | None:
+        clean = str(shot_id or "").strip()
+        if not clean or not all(c in "0123456789abcdef" for c in clean) or len(clean) > 24:
+            return None
+        candidate = (self.audit_shots_dir / f"{clean}.png").resolve()
+        try:
+            root = self.audit_shots_dir.resolve()
+            if not candidate.is_relative_to(root) or not candidate.is_file():
+                return None
+        except OSError:
+            return None
+        return candidate
+
+    def _capture_error_screenshot(self, profile_id: str | None) -> str | None:
+        """Best-effort capture of the active page when a remote tool fails."""
+        if not profile_id:
+            return None
+        shot_fn = self._handlers.get("screenshot_page")
+        if shot_fn is None:
+            return None
+        try:
+            res = shot_fn(profile_id, 0)
+            src = Path(res["path"]) if isinstance(res, dict) and res.get("path") else None
+            if src is None or not src.is_file():
+                return None
+            self.audit_shots_dir.mkdir(parents=True, exist_ok=True)
+            shot_id = uuid.uuid4().hex[:12]
+            dst = self.audit_shots_dir / f"{shot_id}.png"
+            dst.write_bytes(src.read_bytes())
+            try:
+                src.unlink(missing_ok=True)
+            except OSError:
+                pass
+            # Prune old shots (keep latest 30)
+            shots = sorted(
+                self.audit_shots_dir.glob("*.png"),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+            for old in shots[30:]:
+                try:
+                    old.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            return shot_id
+        except Exception:  # noqa: BLE001 - never break error reporting
+            return None
 
     def list_takeovers(self) -> list[dict[str, Any]]:
         with self._takeover_lock:
@@ -894,6 +961,20 @@ class RemoteMcpRuntime:
                         token_id=token_id,
                     )
                     raise RuntimeError(err)
+            if tool_name in TOTP_TOOLS and not bool(client_ctx.get("allow_totp", False)):
+                err = "当前 AI 令牌未开启读取 2FA 验证码权限，请在 ZenCloak 设置页为该令牌勾选「允许读取 2FA」"
+                self.audit.record(
+                    tool=tool_name,
+                    profile_id=profile_id,
+                    profile_name=profile_name,
+                    ok=False,
+                    duration_ms=int((time.monotonic() - started) * 1000),
+                    error=err,
+                    client_ip=client_ip,
+                    client_name=client_name,
+                    token_id=token_id,
+                )
+                raise RuntimeError(err)
             try:
                 result = await asyncio.wait_for(
                     asyncio.to_thread(fn, *args, **kwargs),
@@ -915,6 +996,7 @@ class RemoteMcpRuntime:
                 raise RuntimeError(err) from exc
             except Exception as exc:  # noqa: BLE001 - surface clean tool error & audit
                 err = _format_error(exc)
+                shot_id = await asyncio.to_thread(self._capture_error_screenshot, profile_id)
                 self.audit.record(
                     tool=tool_name,
                     profile_id=profile_id,
@@ -925,6 +1007,7 @@ class RemoteMcpRuntime:
                     client_ip=client_ip,
                     client_name=client_name,
                     token_id=token_id,
+                    screenshot_id=shot_id,
                 )
                 raise RuntimeError(err) from exc
 
@@ -1222,6 +1305,37 @@ class RemoteMcpRuntime:
 
             return _json_text(
                 await _call_tool("request_human_takeover", profile_id, _trigger)
+            )
+
+        @server.tool()
+        async def get_network_responses(
+            profile_id: str,
+            url_filter: str = "",
+            limit: int = 20,
+        ) -> str:
+            """读取指定运行中档案最近捕获的 XHR/Fetch/JSON 接口响应（避免反复抓取整页 DOM）。"""
+            net_fn = self._handlers.get("get_network_responses")
+            if net_fn is None:
+                raise RuntimeError("当前版本未启用网络响应捕获")
+            return _json_text(
+                await _call_tool(
+                    "get_network_responses",
+                    profile_id,
+                    net_fn,
+                    profile_id,
+                    url_filter,
+                    limit,
+                )
+            )
+
+        @server.tool()
+        async def get_totp_code(profile_id: str) -> str:
+            """获取指定档案配置的 6 位 TOTP 2FA 动态验证码（需在设置页为该 AI 令牌单独开启权限）。"""
+            totp_fn = self._handlers.get("get_totp_code")
+            if totp_fn is None:
+                raise RuntimeError("未启用 2FA 验证码服务")
+            return _json_text(
+                await _call_tool("get_totp_code", profile_id, totp_fn, profile_id)
             )
 
         return server

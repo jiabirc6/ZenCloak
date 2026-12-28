@@ -10,6 +10,14 @@ ZenCloak manages multiple browser identities through "profiles": every profile o
 
 ## 📦 Release highlights
 
+**v0.12.0**
+- **Global Extension Library & Bookmark Templates** (`core/global_library.py`): import unpacked/`.crx` extensions once and auto-mount across all or tag-matched profiles; seed default bookmarks on launch without overwriting user bookmarks
+- **Built-in 2FA (TOTP) & Account Status Badges** (`core/totp.py`): DPAPI-encrypted Base32/`otpauth://` secrets with live 6-digit codes & countdown, account status pills (`normal`/`verify`/`limited`/`banned`), and opt-in per-AI `get_totp_code` MCP tool
+- **Cookie Robot Warm-up** (`core/cookie_robot.py`): automated background warm-up browsing with preset/custom URLs, randomized human scrolling, and auto-stop
+- **Multi-Device End-to-End Encrypted Sync** (`core/sync.py`): AES-256 + SHA-256 verified push/pull sync over local/NAS shared folders or WebDAV
+- **Action Recorder, Network Capture & Audit Error Screenshots**: record clicks/fills directly into Scheduled Task steps; read XHR/Fetch JSON via `get_network_responses`; preview failure screenshots directly in Remote MCP audit logs
+- **Proxy Auto-Failover & Multi-Window Synchronizer**: fail-closed pre-launch node failover preferring fastest same-region backup; Master-to-Slave action mirroring with randomized human jitter and URL broadcast in the split-screen Workspace (504 tests passing)
+
 **v0.11.0**
 - **Per-AI profile allowlists & action overrides**: restrict each AI token to specific browser profiles and override `act_page` permissions per token (inherit / force allow / force deny)
 - **New Remote MCP tools & Human Takeover**: `wait_for_selector`, `batch_health_check`, and `request_human_takeover` (pops up a desktop banner with one-click Locate / Relaunch Headed / Dismiss when an AI hits CAPTCHA or 2FA)

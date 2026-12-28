@@ -17,7 +17,7 @@ import yaml
 
 from .identifiers import require_id, resolve_within
 from .proxy_runtime import ProxyHandle, allocate_ports
-from .subscriptions import load_nodes
+from .subscriptions import infer_region, load_nodes
 
 MIHOMO_VERSION = "v1.19.29"
 MIHOMO_DOWNLOAD_URL = (
@@ -499,6 +499,82 @@ class ProxyManager:
             "/proxies/GLOBAL",
             {"name": node_name},
         )
+
+    def probe_handle_node(
+        self,
+        handle: ProxyHandle,
+        node_name: str,
+        *,
+        url: str = "http://www.gstatic.com/generate_204",
+        timeout_ms: int = 4000,
+    ) -> int | None:
+        """Probe one node on an already-running mihomo handle; return delay_ms or None."""
+        path = (
+            f"/proxies/{urllib.parse.quote(node_name, safe='')}/delay"
+            f"?url={urllib.parse.quote(url, safe=':/?=&')}&timeout={timeout_ms}"
+        )
+        try:
+            data = self._controller_request(handle, "GET", path)
+            delay = data.get("delay") if isinstance(data, dict) else None
+            return int(delay) if delay and int(delay) > 0 else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    def ensure_healthy_node(
+        self,
+        handle: ProxyHandle,
+        nodes: list[dict[str, Any]],
+        preferred_node: str | None,
+        *,
+        region_hint: str | None = None,
+        timeout_ms: int = 4000,
+    ) -> dict[str, Any]:
+        """Verify ``preferred_node`` is reachable; if not, fail over to the fastest healthy backup."""
+        active = preferred_node or handle.node or (str(nodes[0]["name"]) if nodes else "")
+        if not active:
+            raise MihomoError("订阅中没有可用节点")
+        delay = self.probe_handle_node(handle, active, timeout_ms=timeout_ms)
+        if delay is not None:
+            return {"failed_over": False, "node": active, "delay_ms": delay}
+
+        target_region = (region_hint or "").strip() or infer_region(active)
+        same_region: list[str] = []
+        others: list[str] = []
+        for n in nodes:
+            name = str(n.get("name") or "")
+            if not name or name == active:
+                continue
+            if target_region and target_region != "其他" and infer_region(name) == target_region:
+                same_region.append(name)
+            else:
+                others.append(name)
+        candidates = (same_region + others)[:12]
+        if not candidates:
+            raise MihomoError(f"代理节点 {active} 不可达且无备用节点，已阻止启动")
+
+        def _probe(name: str) -> tuple[str, int | None]:
+            return (name, self.probe_handle_node(handle, name, timeout_ms=timeout_ms))
+
+        with ThreadPoolExecutor(max_workers=min(8, len(candidates))) as pool:
+            results = list(pool.map(_probe, candidates))
+
+        # Prefer fastest same-region healthy node, else fastest healthy overall
+        same_set = set(same_region)
+        healthy_same = [(n, d) for n, d in results if d is not None and n in same_set]
+        healthy_any = [(n, d) for n, d in results if d is not None]
+        chosen_pool = healthy_same or healthy_any
+        if not chosen_pool:
+            raise MihomoError(f"代理节点 {active} 及 {len(candidates)} 个备用节点均不可达，已阻止启动")
+
+        best_name, best_delay = min(chosen_pool, key=lambda pair: pair[1])
+        self._select_node(handle, best_name)
+        handle.node = best_name
+        return {
+            "failed_over": True,
+            "from": active,
+            "to": best_name,
+            "delay_ms": best_delay,
+        }
 
     def detect_exit_ip(self, profile_id: str, timeout: float = 15.0) -> str:
         with self._lock:

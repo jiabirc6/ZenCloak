@@ -40,6 +40,8 @@ def _serialize_profile(profile: dict) -> dict:
     proxy = data.get("proxy")
     if proxy and proxy.get("password"):
         data["proxy"] = {**proxy, "password": encrypt_text(proxy["password"])}
+    if data.get("totp_key"):
+        data["totp_key"] = encrypt_text(data["totp_key"])
     return data
 
 
@@ -52,6 +54,14 @@ def _deserialize_profile(data: dict) -> dict:
         except Exception:
             password = proxy["password"]
         profile["proxy"] = {**proxy, "password": password}
+    if profile.get("totp_key"):
+        try:
+            profile["totp_key"] = decrypt_text(profile["totp_key"])
+        except Exception:
+            # Cross-machine DPAPI ciphertext cannot be decrypted here; clear it
+            # gracefully so editing and saving other profile fields still works.
+            profile["totp_key"] = None
+    profile["has_totp"] = bool(profile.get("totp_key"))
     # Fill in fields the model defaults but this file predates. Profiles are
     # read straight from JSON rather than re-validated, so a field added to
     # Profile later is simply absent from every existing file - it showed up
