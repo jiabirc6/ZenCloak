@@ -219,12 +219,24 @@ function buildTokenPermPanel(panel, item) {
 
 /* ---------- Human Takeover Banner ---------- */
 let _activeTakeover = null;
+let _takeoverPollBusy = false;
+let _takeoverGen = 0;
+
+function clearActiveTakeover() {
+  _takeoverGen += 1;
+  _activeTakeover = null;
+  const banner = $("takeoverBanner");
+  if (banner) banner.hidden = true;
+}
 
 async function pollRemoteTakeovers() {
   const banner = $("takeoverBanner");
-  if (!banner) return;
+  if (!banner || _takeoverPollBusy) return;
+  _takeoverPollBusy = true;
+  const gen = _takeoverGen;
   try {
     const data = await api("/api/remote-mcp/takeovers");
+    if (gen !== _takeoverGen) return;
     const items = (data && data.items) || [];
     if (!items.length) {
       _activeTakeover = null;
@@ -238,6 +250,8 @@ async function pollRemoteTakeovers() {
     banner.hidden = false;
   } catch {
     // ignore transient poll errors
+  } finally {
+    _takeoverPollBusy = false;
   }
 }
 
@@ -313,11 +327,18 @@ async function loadScheduledTasks() {
       toggleBtn.className = "btn";
       toggleBtn.textContent = t.enabled ? "暂停" : "启用";
       toggleBtn.addEventListener("click", async () => {
-        await api(`/api/tasks/${encodeURIComponent(t.id)}`, {
-          method: "PATCH",
-          body: JSON.stringify({ enabled: !t.enabled }),
-        });
-        loadScheduledTasks();
+        toggleBtn.disabled = true;
+        try {
+          await api(`/api/tasks/${encodeURIComponent(t.id)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ enabled: !t.enabled }),
+          });
+          loadScheduledTasks();
+        } catch (err) {
+          toast(`更新任务状态失败: ${err.message}`, true);
+        } finally {
+          toggleBtn.disabled = false;
+        }
       });
 
       const delBtn = document.createElement("button");
@@ -326,8 +347,14 @@ async function loadScheduledTasks() {
       delBtn.textContent = "删除";
       delBtn.addEventListener("click", async () => {
         if (!window.confirm(`删除定时任务「${t.name}」？`)) return;
-        await api(`/api/tasks/${encodeURIComponent(t.id)}`, { method: "DELETE" });
-        loadScheduledTasks();
+        delBtn.disabled = true;
+        try {
+          await api(`/api/tasks/${encodeURIComponent(t.id)}`, { method: "DELETE" });
+          loadScheduledTasks();
+        } catch (err) {
+          toast(`删除任务失败: ${err.message}`, true);
+          delBtn.disabled = false;
+        }
       });
 
       btns.appendChild(runBtn);

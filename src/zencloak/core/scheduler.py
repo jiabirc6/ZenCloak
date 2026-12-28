@@ -42,6 +42,7 @@ class TaskScheduler:
         self._resolve_profile_name = resolve_profile_name
         self._lock = threading.RLock()
         self._running_ids: set[str] = set()
+        self._running_profiles: set[str] = set()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -131,7 +132,10 @@ class TaskScheduler:
             if "auto_stop" in patch:
                 target["auto_stop"] = bool(patch["auto_stop"])
             if "interval_minutes" in patch:
-                interval = int(patch["interval_minutes"])
+                try:
+                    interval = int(patch["interval_minutes"])
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("执行间隔必须是整数分钟") from exc
                 if not (5 <= interval <= 10080):
                     raise ValueError("执行间隔必须在 5 到 10080 分钟之间")
                 target["interval_minutes"] = interval
@@ -142,6 +146,8 @@ class TaskScheduler:
                 if not isinstance(patch["steps"], list):
                     raise ValueError("steps 必须是数组")
                 target["steps"] = patch["steps"]
+            if not target.get("url") and not target.get("steps"):
+                raise ValueError("请至少保留目标网址或执行步骤")
             self._write_unlocked(tasks)
             return self._enrich(target)
 
@@ -171,34 +177,45 @@ class TaskScheduler:
             task = next((t for t in tasks if t["id"] == task_id), None)
             if task is None:
                 raise KeyError("任务不存在")
+            pid = task["profile_id"]
             if task_id in self._running_ids:
                 raise RuntimeError("该任务正在运行中")
+            if pid in self._running_profiles:
+                raise RuntimeError("该档案已有其他定时任务正在运行")
             self._running_ids.add(task_id)
+            self._running_profiles.add(pid)
 
-        pid = task["profile_id"]
         launched_here = False
         try:
-            # Check if session is already running
+            # Check if session is already running or launching
             sessions_list = self._handlers["list_sessions"]() or []
             cur = next(
                 (s for s in sessions_list if isinstance(s, dict) and s.get("profile_id") == pid),
                 None,
             )
-            if not cur or cur.get("status") != "running":
-                self._handlers["launch_session"](pid, bool(task.get("headless", True)))
-                launched_here = True
+            cur_status = cur.get("status") if isinstance(cur, dict) else None
+            if cur_status != "running":
+                if cur_status != "launching":
+                    self._handlers["launch_session"](pid, bool(task.get("headless", True)))
+                    launched_here = True
                 deadline = time.monotonic() + 30.0
-                while time.monotonic() < deadline:
+                ready = False
+                while time.monotonic() < deadline and not self._stop_event.is_set():
                     s_list = self._handlers["list_sessions"]() or []
                     st = next(
                         (s.get("status") for s in s_list if isinstance(s, dict) and s.get("profile_id") == pid),
                         None,
                     )
                     if st == "running":
+                        ready = True
                         break
-                    if st == "error":
-                        raise RuntimeError("档案启动失败")
-                    time.sleep(0.2)
+                    if st in {"error", "stopped"}:
+                        raise RuntimeError("档案启动失败或已退出")
+                    self._stop_event.wait(0.2)
+                if not ready:
+                    raise RuntimeError(
+                        "调度器已停止" if self._stop_event.is_set() else "等待档案启动超时（30s）"
+                    )
 
             page_index = 0
             if task.get("url"):
@@ -216,7 +233,8 @@ class TaskScheduler:
             updated = self._record_result(task_id, status="ok", error=None)
             return updated or self._enrich(task)
         except Exception as exc:  # noqa: BLE001
-            self._record_result(task_id, status="error", error=str(exc))
+            err_msg = str(getattr(exc, "detail", None) or exc)
+            self._record_result(task_id, status="error", error=err_msg)
             raise
         finally:
             if launched_here and task.get("auto_stop", True):
@@ -226,6 +244,7 @@ class TaskScheduler:
                     pass
             with self._lock:
                 self._running_ids.discard(task_id)
+                self._running_profiles.discard(pid)
 
     def start(self) -> None:
         with self._lock:

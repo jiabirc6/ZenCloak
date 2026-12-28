@@ -85,6 +85,7 @@
         <div class="engine-row">
           <span id="engineDot" class="dot"></span>
           <span id="engineVersion">ZenCloak</span>
+          <button id="updateBadge" class="update-badge" type="button" hidden title="发现新版本，点击查看更新">新版本</button>
         </div>
       </div>
     </aside>
@@ -772,6 +773,22 @@
             </div>
             <p class="modal-hint">液态玻璃采用半透明磨砂、顶部高光与 iOS 分段控件风格。</p>
           </section>
+
+          <section class="settings-section" id="appUpdateSection">
+            <div class="setting-card">
+              <div class="remote-mcp-head">
+                <span class="setting-card-title">软件更新（GitHub Releases）</span>
+                <span id="updateStatusBadge" class="remote-mcp-badge">未检测</span>
+              </div>
+              <p id="updateVersionMeta" class="modal-hint">启动时自动静默检查新版本，也可手动点击检查。</p>
+              <div class="remote-mcp-actions">
+                <button id="checkUpdateBtn" class="btn" type="button">检查更新</button>
+                <button id="downloadUpdateBtn" class="btn primary" type="button" hidden>一键下载安装包</button>
+                <button id="openReleaseBtn" class="btn" type="button" hidden>查看发布页</button>
+              </div>
+              <pre id="updateNotesPreview" class="update-notes" hidden></pre>
+            </div>
+          </section>
         </div>
 
         <div class="settings-pane" data-settings-pane="remote-mcp">
@@ -879,7 +896,7 @@
 
             <div class="setting-card">
               <div class="setting-card-title">新建定时任务</div>
-              <div class="remote-mcp-row">
+              <div class="task-form-row">
                 <label class="remote-mcp-field">
                   <span>任务名称</span>
                   <input id="taskNewName" type="text" maxlength="60" placeholder="例如：每日签到 / 定时保活">
@@ -889,7 +906,7 @@
                   <select id="taskNewProfile"></select>
                 </label>
               </div>
-              <div class="remote-mcp-row">
+              <div class="task-form-row">
                 <label class="remote-mcp-field">
                   <span>目标网址（可选）</span>
                   <input id="taskNewUrl" type="url" placeholder="https://example.com">

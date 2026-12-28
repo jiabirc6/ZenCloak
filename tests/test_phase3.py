@@ -218,6 +218,23 @@ def test_per_ai_profile_allowlist_and_action_override(tmp_path):
         assert not is_err, txt
         assert len(sessions.act_calls) == 1
 
+        # Token A calling act_page with uppercase/padded " GOTO " to 127.0.0.1 is blocked (SSRF)
+        r = client.post(
+            "/mcp",
+            headers=headers_a,
+            json=_rpc_call_tool(
+                "act_page",
+                {
+                    "profile_id": p1["id"],
+                    "index": 0,
+                    "steps": [{"action": " GOTO ", "url": "http://127.0.0.1:8080/secret"}],
+                },
+            ),
+        )
+        is_err, txt = _extract_tool_result(_parse_mcp_json(r))
+        assert is_err, txt
+        assert len(sessions.act_calls) == 1
+
         # Flip global allow_actions=True; Token B still blocked because allow_actions=False
         client.put(
             "/api/remote-mcp/settings",

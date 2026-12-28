@@ -10,7 +10,14 @@ ZenCloak manages multiple browser identities through "profiles": every profile o
 
 ## 📦 Release highlights
 
-**v0.10.0 (Pre-release)**
+**v0.11.0**
+- **Per-AI profile allowlists & action overrides**: restrict each AI token to specific browser profiles and override `act_page` permissions per token (inherit / force allow / force deny)
+- **New Remote MCP tools & Human Takeover**: `wait_for_selector`, `batch_health_check`, and `request_human_takeover` (pops up a desktop banner with one-click Locate / Relaunch Headed / Dismiss when an AI hits CAPTCHA or 2FA)
+- **Mini-RPA Scheduled Tasks (`core/scheduler.py`)**: new Settings "Scheduled Tasks" tab to periodically wake profiles (headless + auto-stop), open URLs, and run `act_page` steps
+- **In-App Update Checker (`core/updater.py`)**: silent startup check against GitHub Releases with sidebar badge, changelog preview, and one-click official installer download
+- **UI Layout Polish & Pre-Release Security Audit (497 passed)**: tabbed Settings modal, 3-column fingerprint grid, R6 one-click local fingerprint clone button, and full security/concurrency hardening
+
+**v0.10.0**
 - **Remote Streamable HTTP MCP (`/mcp`)** (`core/remote_mcp.py`): let cloud AI agents (Muse, Claude, ChatGPT, OpenClaw, etc.) drive ZenCloak securely over your own tunnel (Cloudflare Tunnel / Tailscale / ZeroTier), while keeping local stdio MCP untouched
 - **Per-AI independent tokens & audit attribution**: create, copy, rotate, rename, and revoke dedicated 32-byte tokens per AI (Windows DPAPI encrypted, excluded from backups/logs); JSONL audit logs tag every call/error with `client_name` and support filtering by AI in Settings
 - **Remote headless launch (`headless_launch`)**: optional toggle to run remotely launched browser sessions completely in the background without popping up windows or interrupting your daily work

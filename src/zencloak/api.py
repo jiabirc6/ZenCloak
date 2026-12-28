@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import time
 import urllib.request
+import webbrowser
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -44,6 +45,7 @@ from zencloak.core.remote_mcp import RemoteMcpRuntime
 from zencloak.core.scheduler import TaskScheduler
 from zencloak.core.sessions import SessionError, SessionManager
 from zencloak.core.shutdown import spawn_hard_exit
+from zencloak.core.updater import GITHUB_RELEASES_PAGE, UpdateChecker, is_allowed_release_url
 from zencloak.core.window import collect_profile_memory
 from zencloak.core.workspace import WorkspaceManager, WorkspaceStore
 from zencloak.core.subscriptions import (
@@ -66,6 +68,7 @@ def create_app(
     proxy_manager: ProxyManager | None = None,
     workspace_manager: WorkspaceManager | None = None,
     manage_remote_listener: bool = False,
+    update_checker: UpdateChecker | None = None,
 ) -> FastAPI:
     remote_mcp_holder: list[RemoteMcpRuntime] = []
 
@@ -91,6 +94,8 @@ def create_app(
     app.state.proxy_manager = proxy_manager
     app.state.workspace_manager = ws_manager
     app.state.show_window = None
+    checker = update_checker or UpdateChecker()
+    app.state.update_checker = checker
 
     def proxy_root() -> Path:
         return store.data_dir / "proxy"
@@ -136,6 +141,21 @@ def create_app(
     @app.get("/api/health")
     def health() -> dict:
         return {"ok": True}
+
+    @app.get("/api/update/check")
+    def check_update(force: bool = False) -> dict:
+        return checker.check(force=force)
+
+    @app.post("/api/update/open")
+    def open_update_url(payload: dict[str, Any] | None = None) -> dict:
+        url = str((payload or {}).get("url") or GITHUB_RELEASES_PAGE).strip()
+        if not is_allowed_release_url(url):
+            raise HTTPException(status_code=400, detail="仅允许打开 ZenCloak 官方 GitHub 发布链接")
+        try:
+            webbrowser.open(url)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=500, detail=f"无法打开浏览器: {exc}") from exc
+        return {"ok": True, "url": url}
 
     @app.get("/api/profiles")
     def list_profiles() -> list[dict]:
@@ -1392,10 +1412,15 @@ def create_app(
         try:
             settings = remote_mcp.store.update_token(
                 token_id,
-                name=str(payload["name"]) if "name" in payload else None,
+                name=(
+                    str(payload["name"])
+                    if "name" in payload and payload["name"] is not None
+                    else None
+                ),
                 allowed_profile_ids=(
                     payload["allowed_profile_ids"]
                     if "allowed_profile_ids" in payload
+                    and payload["allowed_profile_ids"] is not None
                     else None
                 ),
                 allow_actions=(
@@ -1431,7 +1456,10 @@ def create_app(
             if sessions.status(pid).get("status") in {"stopped", "error"}:
                 break
             time.sleep(0.15)
-        res = sessions.launch(profile, headless=False)
+        try:
+            res = sessions.launch(profile, headless=False)
+        except SessionError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         remote_mcp.dismiss_takeover(takeover_id)
         return {"ok": True, "session": res}
 
@@ -1467,6 +1495,8 @@ def create_app(
     def run_scheduled_task_now(task_id: str) -> dict:
         try:
             return task_scheduler.run_task_now(task_id)
+        except HTTPException:
+            raise
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="任务不存在") from exc
         except RuntimeError as exc:

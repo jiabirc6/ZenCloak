@@ -1668,11 +1668,100 @@ function openBackupModal() {
   $("backupModal").hidden = false;
 }
 
+let latestUpdateInfo = null;
+
+function renderUpdateInfo(info) {
+  latestUpdateInfo = info;
+  const badge = $("updateBadge");
+  const settingsBtn = $("settingsBtn");
+  const statusBadge = $("updateStatusBadge");
+  const meta = $("updateVersionMeta");
+  const dlBtn = $("downloadUpdateBtn");
+  const relBtn = $("openReleaseBtn");
+  const notesEl = $("updateNotesPreview");
+  if (!statusBadge || !meta) return;
+
+  if (!info || !info.ok) {
+    statusBadge.textContent = info && info.error ? "检测失败" : "未检测";
+    statusBadge.classList.remove("is-live");
+    statusBadge.classList.toggle("is-err", Boolean(info && info.error));
+    meta.textContent = info && info.error
+      ? `当前版本 v${info.current_version || ""} · ${info.error}`
+      : "启动时自动静默检查新版本，也可手动点击检查。";
+    if (dlBtn) dlBtn.hidden = true;
+    if (relBtn) relBtn.hidden = false;
+    if (notesEl) notesEl.hidden = true;
+    return;
+  }
+
+  statusBadge.classList.remove("is-err");
+  if (info.has_update) {
+    statusBadge.textContent = `发现新版本 v${info.latest_version}`;
+    statusBadge.classList.add("is-live");
+    const assetHint = info.asset_name ? `（推荐：${info.asset_name}）` : "";
+    meta.textContent = `当前 v${info.current_version} → 最新 v${info.latest_version}${assetHint}`;
+    if (badge) {
+      badge.textContent = `v${info.latest_version}`;
+      badge.hidden = false;
+    }
+    if (settingsBtn) settingsBtn.classList.add("has-update");
+    if (dlBtn) dlBtn.hidden = false;
+    if (relBtn) relBtn.hidden = false;
+  } else {
+    statusBadge.textContent = "已是最新";
+    statusBadge.classList.remove("is-live");
+    meta.textContent = `当前版本 v${info.current_version} 已是最新（GitHub 最新：v${info.latest_version}）`;
+    if (badge) badge.hidden = true;
+    if (settingsBtn) settingsBtn.classList.remove("has-update");
+    if (dlBtn) dlBtn.hidden = true;
+    if (relBtn) relBtn.hidden = false;
+  }
+
+  if (notesEl) {
+    if (info.notes) {
+      notesEl.textContent = info.notes;
+      notesEl.hidden = false;
+    } else {
+      notesEl.hidden = true;
+    }
+  }
+}
+
+async function checkAppUpdate(force = false, silent = true) {
+  const btn = $("checkUpdateBtn");
+  if (btn && !silent) btn.disabled = true;
+  try {
+    const info = await api(`/api/update/check?force=${force ? "true" : "false"}`);
+    renderUpdateInfo(info);
+    if (!silent) {
+      if (!info.ok) toast(info.error || "检查更新失败", true);
+      else if (info.has_update) toast(`发现新版本 v${info.latest_version}`);
+      else toast(`当前已是最新版本 v${info.current_version}`);
+    }
+  } catch (error) {
+    if (!silent) toast(error.message, true);
+  } finally {
+    if (btn && !silent) btn.disabled = false;
+  }
+}
+
+async function openUpdateLink(url) {
+  try {
+    await api("/api/update/open", {
+      method: "POST",
+      body: JSON.stringify({ url }),
+    });
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
 function openSettingsModal() {
   // Reflect the stored choice, not the resolved theme, so "system" stays
   // selected even though <html> carries light or dark.
   markThemeCards(storedTheme());
   $("settingsModal").hidden = false;
+  checkAppUpdate(false, true);
   if (typeof loadRemoteMcpSettings === "function") loadRemoteMcpSettings();
   if (typeof loadRemoteMcpLogs === "function") loadRemoteMcpLogs();
   if (typeof loadScheduledTasks === "function") loadScheduledTasks();
@@ -1776,6 +1865,35 @@ function bindEvents() {
   $("batchStopBtn").addEventListener("click", batchStop);
   $("recycleBinBtn").addEventListener("click", showRecycleBin);
   $("settingsBtn").addEventListener("click", openSettingsModal);
+  const updateBadge = $("updateBadge");
+  if (updateBadge) {
+    updateBadge.addEventListener("click", () => {
+      openSettingsModal();
+      const firstTab = document.querySelector('.settings-tab[data-settings-tab="appearance"]');
+      if (firstTab) firstTab.click();
+      const sec = $("appUpdateSection");
+      if (sec) sec.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  }
+  const checkUpdateBtn = $("checkUpdateBtn");
+  if (checkUpdateBtn) {
+    checkUpdateBtn.addEventListener("click", () => checkAppUpdate(true, false));
+  }
+  const downloadUpdateBtn = $("downloadUpdateBtn");
+  if (downloadUpdateBtn) {
+    downloadUpdateBtn.addEventListener("click", () => {
+      if (latestUpdateInfo && latestUpdateInfo.download_url) {
+        openUpdateLink(latestUpdateInfo.download_url);
+      }
+    });
+  }
+  const openReleaseBtn = $("openReleaseBtn");
+  if (openReleaseBtn) {
+    openReleaseBtn.addEventListener("click", () => {
+      const target = (latestUpdateInfo && latestUpdateInfo.release_url) || "https://github.com/jiabirc6/ZenCloak/releases";
+      openUpdateLink(target);
+    });
+  }
   $("settingsCloseBtn").addEventListener("click", () => {
     $("settingsModal").hidden = true;
   });
@@ -1898,26 +2016,42 @@ function bindEvents() {
   if ($("takeoverHeadedBtn")) {
     $("takeoverHeadedBtn").addEventListener("click", async () => {
       if (!_activeTakeover) return;
+      const btn = $("takeoverHeadedBtn");
+      const current = _activeTakeover;
+      btn.disabled = true;
       try {
         await api(
-          `/api/remote-mcp/takeovers/${encodeURIComponent(_activeTakeover.id)}/relaunch-headed`,
+          `/api/remote-mcp/takeovers/${encodeURIComponent(current.id)}/relaunch-headed`,
           { method: "POST" }
         );
-        $("takeoverBanner").hidden = true;
+        if (typeof clearActiveTakeover === "function") clearActiveTakeover();
         toast("已转为有头桌面窗口启动，请在浏览器中完成人工处理");
+        if (typeof pollRemoteTakeovers === "function") pollRemoteTakeovers();
       } catch (err) {
         toast(`切换有头窗口失败: ${err.message}`, true);
+      } finally {
+        btn.disabled = false;
       }
     });
   }
   if ($("takeoverDismissBtn")) {
     $("takeoverDismissBtn").addEventListener("click", async () => {
       if (!_activeTakeover) return;
-      await api(
-        `/api/remote-mcp/takeovers/${encodeURIComponent(_activeTakeover.id)}/dismiss`,
-        { method: "POST" }
-      );
-      $("takeoverBanner").hidden = true;
+      const btn = $("takeoverDismissBtn");
+      const current = _activeTakeover;
+      btn.disabled = true;
+      try {
+        await api(
+          `/api/remote-mcp/takeovers/${encodeURIComponent(current.id)}/dismiss`,
+          { method: "POST" }
+        );
+        if (typeof clearActiveTakeover === "function") clearActiveTakeover();
+        if (typeof pollRemoteTakeovers === "function") pollRemoteTakeovers();
+      } catch (err) {
+        toast(`关闭提示失败: ${err.message}`, true);
+      } finally {
+        btn.disabled = false;
+      }
     });
   }
   $("quitBtn").addEventListener("click", quitApp);
@@ -2196,6 +2330,7 @@ async function init() {
     await getApiToken();
     await Promise.all([loadEngine(), loadKernels(), loadProfiles(), loadSessions(), loadSubscriptions()]);
     if (state.selectedId) renderForm();
+    checkAppUpdate(false, true);
   } catch (error) {
     toast(error.message, true);
   }

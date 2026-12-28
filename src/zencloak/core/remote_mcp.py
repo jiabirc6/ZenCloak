@@ -63,8 +63,11 @@ READ_AND_SESSION_TOOLS = frozenset(
         "read_page",
         "screenshot_page",
         "snapshot_page",
+        "wait_for_selector",
         "fingerprint_health_check",
+        "batch_health_check",
         "check_consistency",
+        "request_human_takeover",
     }
 )
 ACTION_TOOLS = frozenset({"act_page"})
@@ -587,6 +590,8 @@ class RemoteMcpStore:
                             raise ValueError("AI 名称不能为空")
                         item["name"] = clean[:40]
                     if allowed_profile_ids is not None:
+                        if not isinstance(allowed_profile_ids, list):
+                            raise ValueError("allowed_profile_ids 必须是列表")
                         cleaned_ids = []
                         seen: set[str] = set()
                         for pid in allowed_profile_ids:
@@ -995,16 +1000,13 @@ class RemoteMcpRuntime:
         @server.tool()
         async def open_url(profile_id: str, url: str, background: bool = True) -> str:
             """在指定档案的浏览器里打开一个公网 http/https 网址（默认后台打开，返回 page_index）。"""
-            safe_url = _validate_remote_target_url(url)
-            return _json_text(
-                await _call_tool(
-                    "open_url",
-                    profile_id,
-                    self._handlers["open_url"],
-                    profile_id,
-                    {"url": safe_url, "background": background},
+            def _open_checked() -> Any:
+                safe_url = _validate_remote_target_url(url)
+                return self._handlers["open_url"](
+                    profile_id, {"url": safe_url, "background": background}
                 )
-            )
+
+            return _json_text(await _call_tool("open_url", profile_id, _open_checked))
 
         @server.tool()
         async def list_pages(profile_id: str) -> str:
@@ -1072,19 +1074,20 @@ class RemoteMcpRuntime:
             return_snapshot: bool = True,
         ) -> str:
             """在指定标签页执行交互步骤（远程默认禁用，需在设置页手动开启）。"""
-            for step in steps or []:
-                if isinstance(step, dict) and step.get("action") == "goto":
-                    _validate_remote_target_url(str(step.get("url") or ""))
-            return _json_text(
-                await _call_tool(
-                    "act_page",
-                    profile_id,
-                    self._handlers["act_page"],
+            def _act_checked() -> Any:
+                for step in steps or []:
+                    if (
+                        isinstance(step, dict)
+                        and str(step.get("action") or "").strip().lower() == "goto"
+                    ):
+                        _validate_remote_target_url(str(step.get("url") or ""))
+                return self._handlers["act_page"](
                     profile_id,
                     index,
                     {"steps": steps, "return_snapshot": return_snapshot},
                 )
-            )
+
+            return _json_text(await _call_tool("act_page", profile_id, _act_checked))
 
         @server.tool()
         async def fingerprint_health_check(profile_id: str) -> str:
@@ -1118,6 +1121,9 @@ class RemoteMcpRuntime:
             timeout_ms: int = 10000,
         ) -> str:
             """等待指定标签页上的元素出现（支持 Playwright 语义选择器），返回最新页面快照。"""
+            clean_selector = str(selector or "").strip()
+            if not clean_selector:
+                raise RuntimeError("selector 不能为空")
             return _json_text(
                 await _call_tool(
                     "wait_for_selector",
@@ -1129,7 +1135,7 @@ class RemoteMcpRuntime:
                         "steps": [
                             {
                                 "action": "wait",
-                                "selector": selector,
+                                "selector": clean_selector,
                                 "ms": min(max(int(timeout_ms), 500), 30000),
                             }
                         ],
@@ -1190,9 +1196,12 @@ class RemoteMcpRuntime:
             client_ctx = _CURRENT_CLIENT.get() or {}
 
             def _trigger() -> dict[str, Any]:
+                pname = self._resolve_profile_name(profile_id)
+                if not pname:
+                    raise ValueError(f"档案不存在: {profile_id}")
                 entry = self._add_takeover(
                     profile_id=profile_id,
-                    profile_name=self._resolve_profile_name(profile_id),
+                    profile_name=pname,
                     client_name=client_ctx.get("client_name"),
                     reason=reason,
                 )
