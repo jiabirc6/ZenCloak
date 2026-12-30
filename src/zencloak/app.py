@@ -296,6 +296,7 @@ def main(argv: list[str] | None = None) -> None:
     _wait_until_ready(url)
     try:
         app.state.remote_mcp.reconcile_listener()
+        app.state.remote_mcp.start_tunnel_monitor()
     except Exception:
         pass
     try:

@@ -507,3 +507,55 @@ def test_multi_window_synchronizer_mirrors_master_and_broadcasts(tmp_path):
         stopped = client.post("/api/workspace/sync/stop", headers=auth)
         assert stopped.status_code == 200
         assert stopped.json()["active"] is False
+
+
+def test_remote_mcp_tunnel_health_disconnect_and_recovery_audit(tmp_path):
+    store = ProfileStore(tmp_path, auto_init=True)
+    sessions = V12FakeSessions(store.data_dir)
+    app = create_app(store, sessions, api_token="tok", manage_remote_listener=False)
+    auth = {"Authorization": "Bearer tok"}
+
+    probe_state = {"ok": False}
+
+    def fake_probe(host: str) -> dict:
+        if probe_state["ok"]:
+            return {
+                "host": host,
+                "ok": True,
+                "status_code": 401,
+                "latency_ms": 120,
+                "error": None,
+                "checked_at": "2026-12-30T00:00:00+00:00",
+            }
+        return {
+            "host": host,
+            "ok": False,
+            "status_code": 530,
+            "latency_ms": 85,
+            "error": "Cloudflare 隧道已离线 (HTTP 530)",
+            "checked_at": "2026-12-30T00:00:00+00:00",
+        }
+
+    app.state.remote_mcp._tunnel_prober = fake_probe
+
+    with TestClient(app) as client:
+        client.put(
+            "/api/remote-mcp/settings",
+            headers=auth,
+            json={"enabled": True, "allowed_hosts": ["mcp.example.com"]},
+        )
+        r1 = client.get("/api/remote-mcp/tunnel-health?force=true", headers=auth).json()
+        assert r1["all_ok"] is False
+        assert r1["hosts"][0]["status_code"] == 530
+
+        # Recovery logs a recovery entry
+        probe_state["ok"] = True
+        r2 = client.get("/api/remote-mcp/tunnel-health?force=true", headers=auth).json()
+        assert r2["all_ok"] is True
+
+        logs = client.get("/api/remote-mcp/logs?limit=10", headers=auth).json()["entries"]
+        tunnel_logs = [e for e in logs if e.get("tool") == "tunnel_health"]
+        assert len(tunnel_logs) == 2
+        assert tunnel_logs[0]["ok"] is True and tunnel_logs[0]["client_name"] == "系统巡检"
+        assert tunnel_logs[1]["ok"] is False and "530" in (tunnel_logs[1].get("error") or "")
+

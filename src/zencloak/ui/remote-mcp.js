@@ -650,3 +650,69 @@ async function openRemoteMcpLogsDir() {
     toast(`打开日志目录失败: ${err.message}`, true);
   }
 }
+
+let _tunnelCheckBusy = false;
+
+function renderTunnelHealth(data) {
+  const banner = $("tunnelAlertBanner");
+  const titleEl = $("tunnelAlertTitle");
+  const descEl = $("tunnelAlertDesc");
+  const badge = $("remoteMcpTunnelBadge");
+  const hosts = (data && data.hosts) || [];
+  if (!data || !data.enabled || !hosts.length) {
+    if (banner) banner.hidden = true;
+    if (badge) badge.hidden = true;
+    return;
+  }
+  const failed = hosts.filter((h) => !h.ok);
+  if (badge) {
+    badge.hidden = false;
+    badge.classList.remove("is-live", "is-err");
+    if (failed.length) {
+      badge.textContent = `隧道断连 (${failed[0].status_code ? "HTTP " + failed[0].status_code : "不可达"})`;
+      badge.classList.add("is-err");
+    } else {
+      badge.textContent = `隧道在线 ${hosts[0].latency_ms || 0}ms`;
+      badge.classList.add("is-live");
+    }
+  }
+  if (banner) {
+    if (failed.length) {
+      const f = failed[0];
+      if (titleEl) titleEl.textContent = `远程 MCP 隧道已断连（${f.host}）`;
+      if (descEl) {
+        descEl.textContent = `${f.error || "公网不可达"} · 云端 AI 当前无法连接 ZenCloak（请检查 cloudflared / 隧道服务）`;
+      }
+      banner.hidden = false;
+    } else {
+      banner.hidden = true;
+    }
+  }
+}
+
+async function checkRemoteTunnelHealth(force = false, notify = false) {
+  if (_tunnelCheckBusy) return;
+  _tunnelCheckBusy = true;
+  const btn = $("remoteMcpTestTunnelBtn");
+  const retryBtn = $("tunnelAlertRetryBtn");
+  if (btn && force) btn.disabled = true;
+  if (retryBtn && force) retryBtn.disabled = true;
+  try {
+    const data = await api(`/api/remote-mcp/tunnel-health?force=${force ? "true" : "false"}`);
+    renderTunnelHealth(data);
+    if (notify) {
+      const hosts = (data && data.hosts) || [];
+      if (!data.enabled) toast("远程 MCP 尚未开启", true);
+      else if (!hosts.length) toast("请先在 Host 头白名单填写隧道域名", true);
+      else if (data.all_ok) toast(`隧道连通正常（${hosts[0].host} · ${hosts[0].latency_ms}ms）`);
+      else toast(`隧道断连：${hosts.find((h) => !h.ok)?.error || "不可达"}`, true);
+    }
+    if (force && typeof loadRemoteMcpLogs === "function") loadRemoteMcpLogs();
+  } catch (err) {
+    if (notify) toast(`检测隧道失败: ${err.message}`, true);
+  } finally {
+    _tunnelCheckBusy = false;
+    if (btn) btn.disabled = false;
+    if (retryBtn) retryBtn.disabled = false;
+  }
+}

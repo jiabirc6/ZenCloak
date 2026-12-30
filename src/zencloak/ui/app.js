@@ -1789,6 +1789,7 @@ function openSettingsModal() {
   checkAppUpdate(false, true);
   if (typeof loadRemoteMcpSettings === "function") loadRemoteMcpSettings();
   if (typeof loadRemoteMcpLogs === "function") loadRemoteMcpLogs();
+  if (typeof checkRemoteTunnelHealth === "function") checkRemoteTunnelHealth(false, false);
   if (typeof loadScheduledTasks === "function") loadScheduledTasks();
   if (typeof loadGlobalExtensions === "function") loadGlobalExtensions();
   if (typeof loadGlobalBookmarks === "function") loadGlobalBookmarks();
@@ -2082,6 +2083,23 @@ function bindEvents() {
       }
     });
   }
+  if ($("remoteMcpTestTunnelBtn")) {
+    $("remoteMcpTestTunnelBtn").addEventListener("click", () => {
+      if (typeof checkRemoteTunnelHealth === "function") checkRemoteTunnelHealth(true, true);
+    });
+  }
+  if ($("tunnelAlertRetryBtn")) {
+    $("tunnelAlertRetryBtn").addEventListener("click", () => {
+      if (typeof checkRemoteTunnelHealth === "function") checkRemoteTunnelHealth(true, true);
+    });
+  }
+  if ($("tunnelAlertSettingsBtn")) {
+    $("tunnelAlertSettingsBtn").addEventListener("click", () => {
+      openSettingsModal();
+      const mcpTab = document.querySelector('.settings-tab[data-settings-tab="remote-mcp"]');
+      if (mcpTab) mcpTab.click();
+    });
+  }
   if (typeof bindExtraEvents === "function") bindExtraEvents();
   $("quitBtn").addEventListener("click", quitApp);
   $("recycleBackBtn").addEventListener("click", hideRecycleBin);
@@ -2370,6 +2388,12 @@ async function init() {
     toast(error.message, true);
   }
   setInterval(loadSessions, 2000);
+  if (typeof checkRemoteTunnelHealth === "function") {
+    setTimeout(() => checkRemoteTunnelHealth(false, false), 3000);
+    setInterval(() => {
+      if (!document.hidden) checkRemoteTunnelHealth(false, false);
+    }, 30000);
+  }
 }
 
 window.__zencloak = {

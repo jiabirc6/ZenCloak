@@ -1926,6 +1926,10 @@ def create_app(
             raise HTTPException(status_code=404, detail="报错现场截图不存在")
         return FileResponse(path, media_type="image/png")
 
+    @app.get("/api/remote-mcp/tunnel-health")
+    def get_remote_mcp_tunnel_health(force: bool = False) -> dict:
+        return remote_mcp.check_tunnel_health(force=force)
+
     @app.post("/api/remote-mcp/logs/open")
     def open_remote_mcp_logs() -> dict:
         log_dir = remote_mcp.audit.log_path.parent

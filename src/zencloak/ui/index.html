@@ -93,6 +93,16 @@
     </aside>
 
     <main class="main">
+      <div id="tunnelAlertBanner" class="takeover-banner tunnel-alert-banner" role="alert" hidden>
+        <div class="takeover-banner-text">
+          <strong id="tunnelAlertTitle">远程 MCP 隧道已断连</strong>
+          <span id="tunnelAlertDesc"></span>
+        </div>
+        <div class="takeover-banner-actions">
+          <button id="tunnelAlertRetryBtn" class="btn" type="button">立即重测</button>
+          <button id="tunnelAlertSettingsBtn" class="btn primary" type="button">打开远程设置</button>
+        </div>
+      </div>
       <div id="takeoverBanner" class="takeover-banner" role="alert" hidden>
         <div class="takeover-banner-text">
           <strong id="takeoverBannerTitle">AI 请求人工接管</strong>
@@ -920,7 +930,10 @@
           <section class="settings-section remote-mcp-section" id="remoteMcpSection">
             <div class="remote-mcp-head">
               <h3 class="settings-title">远程 MCP（Streamable HTTP）</h3>
-              <span id="remoteMcpBadge" class="remote-mcp-badge">未开启</span>
+              <div class="remote-mcp-actions">
+                <span id="remoteMcpTunnelBadge" class="remote-mcp-badge" hidden>隧道未检测</span>
+                <span id="remoteMcpBadge" class="remote-mcp-badge">未开启</span>
+              </div>
             </div>
             <div class="remote-mcp-warning" role="alert">
               开启后，持有令牌的人可远程操控你的浏览器档案。默认仅监听 127.0.0.1，请通过你自己的隧道（Cloudflare Tunnel / Tailscale / ZeroTier）安全暴露。
@@ -957,6 +970,7 @@
               </label>
               <div class="remote-mcp-actions">
                 <button id="remoteMcpSaveBtn" class="btn primary" type="button">保存远程 MCP 设置</button>
+                <button id="remoteMcpTestTunnelBtn" class="btn" type="button">检测隧道连通性</button>
               </div>
             </div>
 

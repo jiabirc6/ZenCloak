@@ -3655,6 +3655,15 @@ textarea {
   font-size: 12px;
 }
 
+.tunnel-alert-banner {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.12);
+}
+.tunnel-alert-banner strong {
+  color: var(--danger);
+}
+
+
 
 
 

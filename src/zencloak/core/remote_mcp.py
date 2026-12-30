@@ -806,6 +806,15 @@ class RemoteMcpRuntime:
         self._takeover_lock = threading.Lock()
         self._takeovers: list[dict[str, Any]] = []
 
+        # Active tunnel health watchdog state
+        self._tunnel_lock = threading.Lock()
+        self._tunnel_cache: dict[str, Any] | None = None
+        self._tunnel_checked_mono: float = 0.0
+        self._tunnel_prev_ok: dict[str, bool] = {}
+        self._tunnel_stop_event = threading.Event()
+        self._tunnel_thread: threading.Thread | None = None
+        self._tunnel_prober: Callable[[str], dict[str, Any]] = self._default_probe_tunnel_host
+
         self._mcp = self._build_mcp_server()
         self._mcp_asgi = self._mcp.streamable_http_app()
 
@@ -1386,7 +1395,164 @@ class RemoteMcpRuntime:
                 "error": self._last_error,
             }
 
+    @staticmethod
+    def _default_probe_tunnel_host(host: str, timeout: float = 8.0) -> dict[str, Any]:
+        """Probe ``https://<host>/mcp`` without a token; HTTP 401 proves end-to-end reachability."""
+        import urllib.error
+        import urllib.request
+
+        url = f"https://{host}/mcp"
+        started = time.monotonic()
+        proxies: list[str | None] = [None]
+        env_proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+        proxies.append(env_proxy or "http://127.0.0.1:7890")
+        last_err = ""
+        for proxy in proxies:
+            try:
+                handlers = (
+                    [urllib.request.ProxyHandler({"http": proxy, "https": proxy})]
+                    if proxy
+                    else []
+                )
+                opener = urllib.request.build_opener(*handlers)
+                req = urllib.request.Request(
+                    url,
+                    data=b"{}",
+                    method="POST",
+                    headers={
+                        "Content-Type": "application/json",
+                        "User-Agent": "ZenCloak-TunnelCheck/1.0",
+                    },
+                )
+                with opener.open(req, timeout=timeout) as resp:
+                    code = int(getattr(resp, "status", 200))
+                    ms = int((time.monotonic() - started) * 1000)
+                    return {
+                        "host": host,
+                        "ok": True,
+                        "status_code": code,
+                        "latency_ms": ms,
+                        "error": None,
+                        "checked_at": _utc_now(),
+                    }
+            except urllib.error.HTTPError as exc:
+                code = int(exc.code)
+                ms = int((time.monotonic() - started) * 1000)
+                if code in {200, 400, 401, 405, 429}:
+                    return {
+                        "host": host,
+                        "ok": True,
+                        "status_code": code,
+                        "latency_ms": ms,
+                        "error": None,
+                        "checked_at": _utc_now(),
+                    }
+                hint = "Cloudflare 隧道已离线 (HTTP 530)" if code == 530 else f"公网返回异常 HTTP {code}"
+                return {
+                    "host": host,
+                    "ok": False,
+                    "status_code": code,
+                    "latency_ms": ms,
+                    "error": hint,
+                    "checked_at": _utc_now(),
+                }
+            except Exception as exc:  # noqa: BLE001
+                last_err = str(exc)[:140]
+        ms = int((time.monotonic() - started) * 1000)
+        return {
+            "host": host,
+            "ok": False,
+            "status_code": None,
+            "latency_ms": ms,
+            "error": f"隧道无法连接: {last_err or '超时'}",
+            "checked_at": _utc_now(),
+        }
+
+    def check_tunnel_health(self, *, force: bool = False) -> dict[str, Any]:
+        """Check public tunnel reachability for configured ``allowed_hosts``."""
+        cfg = self.store.get_settings()
+        if not cfg.get("enabled"):
+            return {"enabled": False, "hosts": [], "all_ok": True, "checked_at": _utc_now()}
+        targets = [
+            h for h in (cfg.get("allowed_hosts") or [])
+            if h and h.split(":", 1)[0].lower() not in LOCAL_ALLOWED_HOSTS
+        ]
+        if not targets:
+            return {"enabled": True, "hosts": [], "all_ok": True, "checked_at": _utc_now()}
+
+        with self._tunnel_lock:
+            if (
+                not force
+                and self._tunnel_cache is not None
+                and (time.monotonic() - self._tunnel_checked_mono) < 30.0
+            ):
+                return dict(self._tunnel_cache)
+
+        results: list[dict[str, Any]] = []
+        for host in targets[:5]:
+            res = self._tunnel_prober(host)
+            results.append(res)
+            with self._tunnel_lock:
+                prev = self._tunnel_prev_ok.get(host)
+                cur = bool(res.get("ok"))
+                self._tunnel_prev_ok[host] = cur
+            # Write audit log on disconnect (first failure or True -> False) and on recovery (False -> True)
+            if (not cur and prev is not False) or (cur and prev is False):
+                self.audit.record(
+                    tool="tunnel_health",
+                    profile_id=None,
+                    profile_name=host,
+                    ok=cur,
+                    duration_ms=int(res.get("latency_ms") or 0),
+                    error=None if cur else (res.get("error") or "隧道离线"),
+                    client_name="系统巡检",
+                )
+
+        summary = {
+            "enabled": True,
+            "hosts": results,
+            "all_ok": all(bool(r.get("ok")) for r in results),
+            "checked_at": _utc_now(),
+        }
+        with self._tunnel_lock:
+            self._tunnel_cache = dict(summary)
+            self._tunnel_checked_mono = time.monotonic()
+        return summary
+
+    def start_tunnel_monitor(self, interval_seconds: float = 60.0) -> None:
+        with self._tunnel_lock:
+            if self._tunnel_thread is not None and self._tunnel_thread.is_alive():
+                return
+            self._tunnel_stop_event.clear()
+
+            def _loop() -> None:
+                # Short initial delay so listener & network settle first
+                if self._tunnel_stop_event.wait(5.0):
+                    return
+                while not self._tunnel_stop_event.is_set():
+                    try:
+                        if self.store.get_settings().get("enabled"):
+                            self.check_tunnel_health(force=True)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    if self._tunnel_stop_event.wait(max(15.0, float(interval_seconds))):
+                        return
+
+            self._tunnel_thread = threading.Thread(
+                target=_loop, name="zencloak-tunnel-watchdog", daemon=True
+            )
+            self._tunnel_thread.start()
+
+    def stop_tunnel_monitor(self) -> None:
+        self._tunnel_stop_event.set()
+        with self._tunnel_lock:
+            t = self._tunnel_thread
+            self._tunnel_thread = None
+        if t is not None and t.is_alive():
+            t.join(timeout=3.0)
+
     def stop_listener(self) -> None:
+        self.stop_tunnel_monitor()
         with self._listener_lock:
             server = self._server
             thread = self._thread
